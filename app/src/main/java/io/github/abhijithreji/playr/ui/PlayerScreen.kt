@@ -192,6 +192,8 @@ fun PlayerScreen(
     var showControls by remember { mutableStateOf(true) }
     var errorMessage by remember(video.id) { mutableStateOf<String?>(null) }
     var positionMs by remember(video.id) { mutableLongStateOf(startPositionMs) }
+    var pendingSeekTargetMs by remember(video.id) { mutableStateOf<Long?>(null) }
+    var pendingSeekSetAtMs by remember(video.id) { mutableLongStateOf(0L) }
     var durationMs by remember(video.id) { mutableLongStateOf(initialProgress.durationMs) }
     var lastSavedPositionMs by remember(video.id) { mutableLongStateOf(startPositionMs) }
     var hasPlaybackProgressed by remember(video.id) { mutableStateOf(initialAutoPlay) }
@@ -410,10 +412,19 @@ fun PlayerScreen(
         isSwitchingDecoder = false
     }
 
-    fun seekBy(deltaMs: Long) {
-        val maxDuration = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+    fun seekToPosition(targetMs: Long) {
+        val maxDuration = player.duration.takeIf { it > 0L } ?: durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
+        val clamped = targetMs.coerceIn(0L, maxDuration)
         hasPlaybackProgressed = true
-        player.seekTo((player.currentPosition + deltaMs).coerceIn(0L, maxDuration))
+        positionMs = clamped
+        pendingSeekTargetMs = clamped
+        pendingSeekSetAtMs = android.os.SystemClock.elapsedRealtime()
+        player.seekTo(clamped)
+    }
+
+    fun seekBy(deltaMs: Long) {
+        val basePos = pendingSeekTargetMs ?: player.currentPosition.coerceAtLeast(0L)
+        seekToPosition(basePos + deltaMs)
     }
 
     fun togglePlayPause() {
@@ -541,7 +552,21 @@ fun PlayerScreen(
     LaunchedEffect(video.id, player) {
         while (true) {
             delay(500L)
-            positionMs = player.currentPosition.coerceAtLeast(0L)
+            val polledPos = player.currentPosition.coerceAtLeast(0L)
+            val pendingTarget = pendingSeekTargetMs
+            if (pendingTarget != null) {
+                val elapsed = android.os.SystemClock.elapsedRealtime() - pendingSeekSetAtMs
+                val settled = player.playbackState != Player.STATE_BUFFERING &&
+                    kotlin.math.abs(polledPos - pendingTarget) <= 1_500L
+                if (settled || elapsed >= 1_500L) {
+                    pendingSeekTargetMs = null
+                    positionMs = polledPos
+                } else {
+                    positionMs = pendingTarget
+                }
+            } else {
+                positionMs = polledPos
+            }
             durationMs = player.duration.takeIf { it > 0L } ?: durationMs
             isPlaying = player.isPlaying
             val ended = player.playbackState == Player.STATE_ENDED
@@ -707,10 +732,8 @@ fun PlayerScreen(
                             when (dragDirection) {
                                 DragDirection.HORIZONTAL -> {
                                     if (!isLocked) {
-                                        val pDur = player.duration
-                                        val target = (player.currentPosition + scrubDeltaMs)
-                                            .coerceIn(0L, if (pDur > 0L) pDur else Long.MAX_VALUE)
-                                        player.seekTo(target)
+                                        val basePos = pendingSeekTargetMs ?: player.currentPosition.coerceAtLeast(0L)
+                                        seekToPosition(basePos + scrubDeltaMs)
                                     }
                                     isScrubbing = false
                                 }
@@ -980,10 +1003,7 @@ fun PlayerScreen(
                             seekBy(seekIncrementMs)
                         },
                         onPlayNext = { onPlayNext?.invoke() },
-                        onSeek = {
-                            hasPlaybackProgressed = true
-                            player.seekTo(it)
-                        },
+                        onSeek = ::seekToPosition,
                         onScrubStateChange = {
                             isSeekBarScrubbing = it
                             if (it) showControls = true
@@ -1011,10 +1031,7 @@ fun PlayerScreen(
                         thumbnailRetriever = thumbnailRetriever,
                         onBack = onBack,
                         onTogglePlayPause = ::togglePlayPause,
-                        onSeek = {
-                            hasPlaybackProgressed = true
-                            player.seekTo(it)
-                        },
+                        onSeek = ::seekToPosition,
                         onScrubStateChange = {
                             isSeekBarScrubbing = it
                             if (it) showControls = true

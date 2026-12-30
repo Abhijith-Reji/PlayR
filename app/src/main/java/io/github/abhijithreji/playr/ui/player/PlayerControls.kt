@@ -69,6 +69,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -1159,6 +1160,9 @@ internal fun InteractiveSeekBar(
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var previewBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    val latestDurationMs by rememberUpdatedState(durationMs)
+    val latestOnSeek by rememberUpdatedState(onSeek)
+    val latestOnScrubStateChange by rememberUpdatedState(onScrubStateChange)
 
     val currentFraction = if (isDragging) {
         dragFraction
@@ -1205,15 +1209,15 @@ internal fun InteractiveSeekBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(if (compact) 26.dp else 32.dp)
-                .pointerInput(durationMs, onSeek) {
+                .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val width = size.width.toFloat().coerceAtLeast(1f)
                         var frac = (down.position.x / width).coerceIn(0f, 1f)
                         isDragging = true
                         dragFraction = frac
-                        onScrubStateChange(true)
-                        var pointerId = down.id
+                        latestOnScrubStateChange(true)
+                        val pointerId = down.id
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == pointerId } ?: break
@@ -1222,11 +1226,12 @@ internal fun InteractiveSeekBar(
                             dragFraction = frac
                             change.consume()
                         }
-                        if (durationMs > 0L) {
-                            onSeek((frac * durationMs).toLong().coerceIn(0L, durationMs))
+                        val dur = latestDurationMs
+                        if (dur > 0L) {
+                            latestOnSeek((frac * dur).toLong().coerceIn(0L, dur))
                         }
                         isDragging = false
-                        onScrubStateChange(false)
+                        latestOnScrubStateChange(false)
                     }
                 },
             contentAlignment = Alignment.CenterStart
