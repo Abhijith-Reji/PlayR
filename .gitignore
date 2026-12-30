@@ -1,0 +1,17 @@
+*.iml
+.gradle
+/local.properties
+local.properties
+.idea/
+.kotlin/
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+.agents/
+skills-lock.json
+.env
+.env.*
+*.jks
+*.keystore
