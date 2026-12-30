@@ -15,6 +15,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -175,7 +176,8 @@ fun PlayrApp() {
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = PlayrBg
+        color = PlayrBg,
+        contentColor = PlayrText
     ) {
         val visibleTitles = uiState.visibleTitles()
         val libraryTitles = uiState.filteredAndSortedLibraryTitles()
@@ -191,10 +193,17 @@ fun PlayrApp() {
             lastRootTab = activeRootTab
         }
 
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(PlayrBg)
+        ) {
             AnimatedContent(
                 targetState = screen,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(PlayrBg),
                 transitionSpec = {
                     val fromTab = rootTabIndex(initialState)
                     val toTab = rootTabIndex(targetState)
@@ -423,6 +432,7 @@ fun PlayrApp() {
                                 libraryViewModel.clearScanError()
                                 navigateTo(AppScreen.Storage)
                             },
+                            onOpenLicenses = { navigateTo(AppScreen.Licenses) },
                             onPlayVideo = { t, v -> playVideo(t, v) }
                         )
                     }
@@ -455,6 +465,11 @@ fun PlayrApp() {
                             onClearAllHistory = libraryViewModel::clearAllHistory,
                             onRemoveFromHistory = { video -> libraryViewModel.clearVideoProgress(video.id) }
                         )
+                    }
+
+                    AppScreen.Licenses -> {
+                        BackHandler { navigateBack() }
+                        LicensesScreen(onBack = ::navigateBack)
                     }
                 }
             }
@@ -531,4 +546,5 @@ private sealed interface AppScreen {
     data object Settings : AppScreen
     data object History : AppScreen
     data object Storage : AppScreen
+    data object Licenses : AppScreen
 }

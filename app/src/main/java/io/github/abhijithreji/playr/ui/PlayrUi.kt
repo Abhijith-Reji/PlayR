@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,20 +56,28 @@ import io.github.abhijithreji.playr.data.TmdbClient
 import io.github.abhijithreji.playr.data.VideoItem
 import io.github.abhijithreji.playr.data.WatchProgress
 import io.github.abhijithreji.playr.R
+import io.github.abhijithreji.playr.ui.theme.PlayrAccentColor
+import io.github.abhijithreji.playr.ui.theme.PlayrAccentSoftColor
+import io.github.abhijithreji.playr.ui.theme.PlayrBgColor
+import io.github.abhijithreji.playr.ui.theme.PlayrLineColor
+import io.github.abhijithreji.playr.ui.theme.PlayrMutedColor
+import io.github.abhijithreji.playr.ui.theme.PlayrPanelAltColor
+import io.github.abhijithreji.playr.ui.theme.PlayrPanelColor
+import io.github.abhijithreji.playr.ui.theme.PlayrTextColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.File
 import java.security.MessageDigest
 
-internal val PlayrBg = Color(0xFF0E0A07)
-internal val PlayrPanel = Color(0xFF17100D)
-internal val PlayrPanelAlt = Color(0xFF241D18)
-internal val PlayrLine = Color(0xFF3A2D26)
-internal val PlayrAccent = Color(0xFFFFB13B)
-internal val PlayrAccentSoft = Color(0xFFFFD36E)
-internal val PlayrMuted = Color(0xFFB8AEA7)
-internal val PlayrText = Color(0xFFF8F1E9)
+internal val PlayrBg = PlayrBgColor
+internal val PlayrPanel = PlayrPanelColor
+internal val PlayrPanelAlt = PlayrPanelAltColor
+internal val PlayrLine = PlayrLineColor
+internal val PlayrAccent = PlayrAccentColor
+internal val PlayrAccentSoft = PlayrAccentSoftColor
+internal val PlayrMuted = PlayrMutedColor
+internal val PlayrText = PlayrTextColor
 
 internal enum class BottomTab {
     LIBRARY,
@@ -105,23 +114,29 @@ internal fun BottomNavigationBar(
     onSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .background(PlayrPanel)
-            .navigationBarsPadding()
-            .padding(horizontal = 28.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
     ) {
-        BottomNavItem("Library", active == BottomTab.LIBRARY, onLibrary) {
-            Icon(Icons.Default.VideoLibrary, contentDescription = "Library", tint = it, modifier = Modifier.size(25.dp))
-        }
-        BottomNavItem("Search", active == BottomTab.SEARCH, onSearch) {
-            Icon(painterResource(R.drawable.ic_search_unicons), contentDescription = "Search", tint = it, modifier = Modifier.size(25.dp))
-        }
-        BottomNavItem("Settings", active == BottomTab.SETTINGS, onSettings) {
-            Icon(Icons.Default.Settings, contentDescription = "Settings", tint = it, modifier = Modifier.size(25.dp))
+        HorizontalDivider(thickness = 1.dp, color = PlayrLine.copy(alpha = 0.55f))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 28.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            BottomNavItem("Library", active == BottomTab.LIBRARY, onLibrary) {
+                Icon(Icons.Default.VideoLibrary, contentDescription = "Library", tint = it, modifier = Modifier.size(25.dp))
+            }
+            BottomNavItem("Search", active == BottomTab.SEARCH, onSearch) {
+                Icon(painterResource(R.drawable.ic_search_unicons), contentDescription = "Search", tint = it, modifier = Modifier.size(25.dp))
+            }
+            BottomNavItem("Settings", active == BottomTab.SETTINGS, onSettings) {
+                Icon(Icons.Default.Settings, contentDescription = "Settings", tint = it, modifier = Modifier.size(25.dp))
+            }
         }
     }
 }
@@ -135,9 +150,9 @@ private fun BottomNavItem(
 ) {
     Column(
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 4.dp),
+            .padding(horizontal = 14.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {

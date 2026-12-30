@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderDelete
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.ImportExport
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
@@ -109,6 +110,7 @@ internal fun SettingsScreen(
     onImportBackup: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenStorage: () -> Unit,
+    onOpenLicenses: () -> Unit,
     onPlayVideo: (LibraryTitle, VideoItem) -> Unit
 ) {
     var showSeekDialog by remember { mutableStateOf(false) }
@@ -277,8 +279,10 @@ internal fun SettingsScreen(
             }
 
             item {
-                SettingsSection("STORAGE OVERVIEW") {
+                SettingsSection("STORAGE & ABOUT") {
                     SettingsRow(Icons.Default.Storage, "Storage overview", formatBytes(totalBytes), onOpenStorage)
+                    SettingsDivider()
+                    SettingsRow(Icons.Default.Info, "Open source licenses", "GPL-3.0, Media3, FFmpeg, OkHttp, TMDB", onOpenLicenses)
                 }
             }
 
