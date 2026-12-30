@@ -18,6 +18,10 @@ fun localProperty(name: String): String =
         .replace("\\", "\\\\")
         .replace("\"", "\\\"")
 
+fun signingProperty(name: String): String? =
+    System.getenv(name)?.takeIf { it.isNotBlank() }
+        ?: localProperties.getProperty(name)?.takeIf { it.isNotBlank() }
+
 android {
     namespace = "io.github.abhijithreji.playr"
     compileSdk {
@@ -31,15 +35,38 @@ android {
         minSdk = 25
         targetSdk = 36
         versionCode = 1
-        versionName = "1.0"
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "TMDB_API_KEY", "\"${localProperty("TMDB_API_KEY")}\"")
         buildConfigField("String", "TMDB_READ_ACCESS_TOKEN", "\"${localProperty("TMDB_READ_ACCESS_TOKEN")}\"")
     }
 
+    val releaseStoreFilePath = signingProperty("PLAYR_STORE_FILE")
+    val releaseStorePassword = signingProperty("PLAYR_STORE_PASSWORD")
+    val releaseKeyAlias = signingProperty("PLAYR_KEY_ALIAS")
+    val releaseKeyPassword = signingProperty("PLAYR_KEY_PASSWORD")
+    val hasReleaseSigning = releaseStoreFilePath != null &&
+        releaseStorePassword != null &&
+        releaseKeyAlias != null &&
+        releaseKeyPassword != null
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStoreFilePath)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             optimization {
                 enable = true
             }
@@ -60,6 +87,14 @@ android {
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
+            all {
+                System.getProperty("robolectric.offline")?.let { value ->
+                    it.systemProperty("robolectric.offline", value)
+                }
+                System.getProperty("robolectric.dependency.dir")?.let { value ->
+                    it.systemProperty("robolectric.dependency.dir", value)
+                }
+            }
         }
     }
 

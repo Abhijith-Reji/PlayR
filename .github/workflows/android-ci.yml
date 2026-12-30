@@ -9,6 +9,12 @@ on:
 permissions:
   contents: read
 
+env:
+  ROBOLECTRIC_SDK34_JAR: android-all-instrumented-14-robolectric-10818077-i7.jar
+  ROBOLECTRIC_SDK34_URL: https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/14-robolectric-10818077-i7/android-all-instrumented-14-robolectric-10818077-i7.jar
+  ROBOLECTRIC_SDK35_JAR: android-all-instrumented-15-robolectric-12650502-i7.jar
+  ROBOLECTRIC_SDK35_URL: https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/15-robolectric-12650502-i7/android-all-instrumented-15-robolectric-12650502-i7.jar
+
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
@@ -26,8 +32,33 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Cache Robolectric runtime jars
+        id: robolectric-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.robolectric-cache
+          key: robolectric-sdk34-35-i7
+
+      - name: Pre-fetch Robolectric SDK 34 and 35 jars
+        run: |
+          mkdir -p "$HOME/.robolectric-cache"
+          if [ ! -f "$HOME/.robolectric-cache/$ROBOLECTRIC_SDK34_JAR" ]; then
+            curl -fSL --retry 5 --retry-delay 5 --retry-all-errors \
+              -o "$HOME/.robolectric-cache/$ROBOLECTRIC_SDK34_JAR" \
+              "$ROBOLECTRIC_SDK34_URL"
+          fi
+          if [ ! -f "$HOME/.robolectric-cache/$ROBOLECTRIC_SDK35_JAR" ]; then
+            curl -fSL --retry 5 --retry-delay 5 --retry-all-errors \
+              -o "$HOME/.robolectric-cache/$ROBOLECTRIC_SDK35_JAR" \
+              "$ROBOLECTRIC_SDK35_URL"
+          fi
+
       - name: Run unit tests and build debug APK
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+        run: |
+          ./gradlew --no-daemon \
+            -Drobolectric.offline=true \
+            -Drobolectric.dependency.dir="$HOME/.robolectric-cache" \
+            :app:testDebugUnitTest :app:assembleDebug
 
       - name: Upload unit test report
         if: always()

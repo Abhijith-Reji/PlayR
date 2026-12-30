@@ -16,3 +16,4 @@ skills-lock.json
 *.jks
 *.keystore
 reference-ui/
+git-workflow-log/

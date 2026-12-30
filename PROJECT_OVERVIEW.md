@@ -60,38 +60,48 @@
 
 ## 3. Architecture & File Map
 
-PlayR currently uses a **single-Activity Jetpack Compose architecture** with state managed in `PlayrApp.kt` and persisted via `SharedPreferences` (`playr_local_store`). Navigation uses a custom `SnapshotStateList<AppScreen>` back stack with `AnimatedContent` transitions and `LaunchedEffect`-guarded fallback navigation.
+PlayR uses a single-module **MVVM + Room + manual DI (`AppContainer`)** architecture with `StateFlow<LibraryUiState>` as the single source of truth. `PreferenceStore` handles lightweight toggles, the one-time Room migration flag, and v1-compatible JSON backup serialization/parsing.
 
 ```text
 app/src/main/java/io/github/abhijithreji/playr/
+├── PlayrApplication.kt              # Holds manual DI AppContainer
 ├── MainActivity.kt                  # Edge-to-edge Compose entry point
+├── di/
+│   └── AppContainer.kt              # Wires Room DB, repositories, scanner, TMDB, ViewModel factory
 ├── data/
-│   ├── MediaModels.kt               # Domain models, enums, WatchProgress helpers
+│   ├── MediaModels.kt               # Domain models, CastMember, TitleMetadata, WatchProgress
 │   ├── FilenameParser.kt            # Regex title/year/season/episode parser
 │   ├── SafMediaScanner.kt           # Recursive SAF folder scanner
-│   ├── PreferenceStore.kt           # SharedPreferences + JSON backup/restore
-│   └── TmdbClient.kt                # Shared OkHttp + DoH TMDB v3 client
+│   ├── PreferenceStore.kt           # Settings toggles + v1 JSON backup helpers
+│   ├── TmdbClient.kt                # Shared OkHttp + DoH TMDB v3 client (+ credits/details)
+│   ├── db/                          # Room v1 entities, DAOs, database, LegacyPreferencesMigrator
+│   └── repository/                  # LibraryRepository & PlaybackRepository
 ├── playback/
 │   ├── ExternalPlayerSupport.kt     # Query/launch external video apps
+│   ├── VideoFrameCache.kt           # Throttled/LRU thumbnail & tech-info cache
 │   └── VideoThumbnailRetriever.kt   # Thread-safe seek-preview frame cache
 └── ui/
-    ├── PlayrApp.kt                  # Root state, navigation, SAF launchers, file actions
-    ├── PlayrUi.kt                   # Shared palette, bottom nav, cards, image/tag loaders
+    ├── PlayrApp.kt                  # Navigation shell, hoisted BottomNavigationBar, transitions
+    ├── PlayrUi.kt                   # Shared cards, bottom nav, image/tag loaders
     ├── LibraryScreen.kt             # Home grid, filters, sort dialog, continue watching
     ├── SearchScreen.kt              # Local title search
-    ├── DetailScreen.kt              # Hero artwork, TMDB search dialog, episode list
-    ├── PlayerScreen.kt              # ExoPlayer UI, gestures, PiP, track/speed dialogs
-    ├── HistoryScreen.kt             # Date-grouped watch history
+    ├── DetailScreen.kt              # External-player detail view & episode list
+    ├── PlayerScreen.kt              # ExoPlayer orchestrator, gestures, PiP, sheets/dialogs
+    ├── HistoryScreen.kt             # Borderless date-grouped watch history
     ├── SettingsScreen.kt            # Settings + StorageOverviewScreen
-    └── theme/
-        ├── Color.kt
-        ├── Theme.kt
-        └── Type.kt
+    ├── LicensesScreen.kt            # In-app Open Source Licenses & TMDB attribution
+    ├── player/                      # PlayerModels, PlayerControls, PlayerSheets, PlayerDialogs
+    ├── viewmodel/                   # LibraryViewModel & PlayerViewModel / PlayerPlaybackRules
+    └── theme/                       # Color.kt (single palette source), Theme.kt, Type.kt
 ```
 
 Tests:
 - `app/src/test/java/io/github/abhijithreji/playr/data/FilenameParserTest.kt`
-- `app/src/test/java/io/github/abhijithreji/playr/PlaybackAndTmdbTest.kt` (subtitle MIME detection, TMDB auth & URL builder)
+- `app/src/test/java/io/github/abhijithreji/playr/PlaybackAndTmdbTest.kt`
+- `app/src/test/java/io/github/abhijithreji/playr/data/TmdbClientDetailsTest.kt` (Robolectric)
+- `app/src/test/java/io/github/abhijithreji/playr/data/db/PlayrEntityMappingTest.kt` (Robolectric)
+- `app/src/test/java/io/github/abhijithreji/playr/data/db/RoomDaoTest.kt` (Robolectric)
+- `app/src/test/java/io/github/abhijithreji/playr/ui/viewmodel/PlayerPlaybackRulesTest.kt`
 - `app/src/test/java/io/github/abhijithreji/playr/ExampleUnitTest.kt`
 - `app/src/androidTest/java/io/github/abhijithreji/playr/ExampleInstrumentedTest.kt`
 
@@ -113,7 +123,9 @@ Tests:
 
 Secrets & build config:
 - `TMDB_API_KEY` and `TMDB_READ_ACCESS_TOKEN` are optional and loaded into `BuildConfig` from `local.properties` (never committed).
-- `.gitignore` excludes `local.properties`, `.idea/`, `.kotlin/`, `.agents/`, `skills-lock.json`, `.env*`, `*.jks`, and `*.keystore`.
+- Release builds enable R8 (`optimization.enable = true`) with `app/proguard-rules.pro` and produce a **universal APK**.
+- Release signing reads `PLAYR_STORE_FILE`, `PLAYR_STORE_PASSWORD`, `PLAYR_KEY_ALIAS`, and `PLAYR_KEY_PASSWORD` from environment variables or `local.properties` (never committed).
+- `.gitignore` excludes `local.properties`, `.idea/`, `.kotlin/`, `.agents/`, `skills-lock.json`, `reference-ui/`, `git-workflow-log/`, `.env*`, `*.jks`, and `*.keystore`.
 
 ---
 
