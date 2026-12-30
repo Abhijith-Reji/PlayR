@@ -18,7 +18,7 @@ fun localProperty(name: String): String =
         .replace("\"", "\\\"")
 
 android {
-    namespace = "com.playr.com"
+    namespace = "io.github.abhijithreji.playr"
     compileSdk {
         version = release(36) {
             minorApiLevel = 1
@@ -26,7 +26,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.playr.com"
+        applicationId = "io.github.abhijithreji.playr"
         minSdk = 25
         targetSdk = 36
         versionCode = 1

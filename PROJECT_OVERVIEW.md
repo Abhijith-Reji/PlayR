@@ -7,7 +7,7 @@
 ## 1. Summary
 
 - **Name:** PlayR
-- **Current Package / App ID:** `com.playr.com`
+- **Current Package / App ID:** `io.github.abhijithreji.playr`
 - **Platform:** Android (Kotlin + Jetpack Compose + Material 3)
 - **Core Idea:** Organize local video folders into a clean, poster-driven library with optional TMDB metadata lookup — no accounts, no cloud streaming, and no proprietary Cast SDKs.
 - **License:** GNU General Public License v3.0 (**GPL-3.0**), see `LICENSE`.
@@ -63,7 +63,7 @@
 PlayR currently uses a **single-Activity Jetpack Compose architecture** with state managed in `PlayrApp.kt` and persisted via `SharedPreferences` (`playr_local_store`). Navigation uses a custom `SnapshotStateList<AppScreen>` back stack with `AnimatedContent` transitions and `LaunchedEffect`-guarded fallback navigation.
 
 ```text
-app/src/main/java/com/playr/com/
+app/src/main/java/io/github/abhijithreji/playr/
 ├── MainActivity.kt                  # Edge-to-edge Compose entry point
 ├── data/
 │   ├── MediaModels.kt               # Domain models, enums, WatchProgress helpers
@@ -90,10 +90,10 @@ app/src/main/java/com/playr/com/
 ```
 
 Tests:
-- `app/src/test/java/com/playr/com/data/FilenameParserTest.kt`
-- `app/src/test/java/com/playr/com/Phase2FixesTest.kt` (subtitle MIME detection, TMDB auth & URL builder)
-- `app/src/test/java/com/playr/com/ExampleUnitTest.kt`
-- `app/src/androidTest/java/com/playr/com/ExampleInstrumentedTest.kt`
+- `app/src/test/java/io/github/abhijithreji/playr/data/FilenameParserTest.kt`
+- `app/src/test/java/io/github/abhijithreji/playr/PlaybackAndTmdbTest.kt` (subtitle MIME detection, TMDB auth & URL builder)
+- `app/src/test/java/io/github/abhijithreji/playr/ExampleUnitTest.kt`
+- `app/src/androidTest/java/io/github/abhijithreji/playr/ExampleInstrumentedTest.kt`
 
 ---
 
