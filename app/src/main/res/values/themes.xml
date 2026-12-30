@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.PlayR" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF0E0A07</item>
+        <item name="android:colorBackground">#FF0E0A07</item>
+    </style>
+</resources>
