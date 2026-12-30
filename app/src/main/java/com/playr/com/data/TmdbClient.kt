@@ -18,11 +18,29 @@ class TmdbClient {
         val year = title.videos.firstOrNull()?.parsed?.year
         val results = search(title.displayTitle, title.mediaType)
         val bestMatch = rankAndSelect(results, title.displayTitle, year)
-        if (bestMatch != null) return@withContext bestMatch
+        if (bestMatch != null) return@withContext enrichWithDetails(bestMatch)
 
         val oppositeType = if (title.mediaType == MediaType.SERIES) MediaType.MOVIE else MediaType.SERIES
         val fallbackResults = search(title.displayTitle, oppositeType)
-        rankAndSelect(fallbackResults, title.displayTitle, year)
+        rankAndSelect(fallbackResults, title.displayTitle, year)?.let { enrichWithDetails(it) }
+    }
+
+    suspend fun enrichWithDetails(metadata: TitleMetadata): TitleMetadata = withContext(Dispatchers.IO) {
+        val id = metadata.tmdbId ?: return@withContext metadata
+        val type = metadata.mediaType?.takeIf { it == "movie" || it == "tv" } ?: return@withContext metadata
+        val apiKey = BuildConfig.TMDB_API_KEY
+        val readToken = BuildConfig.TMDB_READ_ACCESS_TOKEN
+        if (!hasTmdbAuth(apiKey, readToken)) return@withContext metadata
+
+        runCatching {
+            val url = buildDetailsUrl(mediaType = type, tmdbId = id, apiKey = apiKey)
+            Log.d(TAG, "Details request: type=$type, id=$id")
+            val json = url.openJson(readToken)
+            parseDetailsJson(json, metadata)
+        }.getOrElse { err ->
+            Log.w(TAG, "Details fetch failed for $type/$id: ${err.message}")
+            metadata
+        }
     }
 
     private fun rankAndSelect(results: List<TitleMetadata>, query: String, targetYear: Int?): TitleMetadata? {
@@ -54,8 +72,9 @@ class TmdbClient {
         val json = url.openJson(readToken)
         val results = json.optJSONArray("results") ?: return@withContext emptyList()
 
+        val endpointType = if (mediaType == MediaType.SERIES) "tv" else "movie"
         val list = (0 until results.length()).map { index ->
-            results.getJSONObject(index).toMetadata(queryText)
+            results.getJSONObject(index).toMetadata(queryText, defaultMediaType = endpointType)
         }
         Log.d(TAG, "Auto search response: query='$queryText', found=${list.size} items")
         list
@@ -90,7 +109,7 @@ class TmdbClient {
         metadataList
     }
 
-    private fun JSONObject.toMetadata(fallbackTitle: String): TitleMetadata {
+    private fun JSONObject.toMetadata(fallbackTitle: String, defaultMediaType: String? = null): TitleMetadata {
         val mediaTitle = optString("title")
             .ifBlank { optString("name") }
             .ifBlank { optString("original_title") }
@@ -102,6 +121,8 @@ class TmdbClient {
         val genreNames = genreNames(optJSONArray("genre_ids")?.let { ids ->
             (0 until ids.length()).mapNotNull { ids.optInt(it).takeIf { id -> id > 0 } }
         }.orEmpty())
+        val rawType = optString("media_type").takeIf { it == "movie" || it == "tv" } ?: defaultMediaType
+        val originCode = optJSONArray("origin_country")?.optString(0)?.takeIf { it.isNotBlank() }
 
         return TitleMetadata(
             title = mediaTitle,
@@ -110,9 +131,107 @@ class TmdbClient {
             rating = optDouble("vote_average").takeIf { !it.isNaN() && it > 0.0 },
             genres = genreNames,
             posterUrl = posterPath?.let { "$IMAGE_BASE_URL$it" },
-            backdropUrl = backdropPath?.let { "$BACKDROP_IMAGE_BASE_URL$it" }
+            backdropUrl = backdropPath?.let { "$BACKDROP_IMAGE_BASE_URL$it" },
+            tmdbId = optInt("id").takeIf { it > 0 },
+            mediaType = rawType,
+            originCountry = originCode?.let(::countryDisplayName),
+            originalLanguage = optString("original_language").takeIf { it.isNotBlank() && it != "null" }
         )
     }
+
+    internal fun parseDetailsJson(json: JSONObject, base: TitleMetadata): TitleMetadata {
+        val prodCountry = json.optJSONArray("production_countries")
+            ?.optJSONObject(0)
+            ?.optString("name")
+            ?.takeIf { it.isNotBlank() }
+        val originCode = json.optJSONArray("origin_country")
+            ?.optString(0)
+            ?.takeIf { it.isNotBlank() }
+        val country = prodCountry ?: originCode?.let(::countryDisplayName) ?: base.originCountry
+
+        val runtime = json.optInt("runtime").takeIf { it > 0 }
+            ?: json.optJSONArray("episode_run_time")?.optInt(0)?.takeIf { it > 0 }
+            ?: base.runtimeMinutes
+        val seasons = json.optInt("number_of_seasons").takeIf { it > 0 } ?: base.seasonCount
+        val episodes = json.optInt("number_of_episodes").takeIf { it > 0 } ?: base.episodeCount
+        val tagline = json.optString("tagline").takeIf { it.isNotBlank() && it != "null" } ?: base.tagline
+        val status = json.optString("status").takeIf { it.isNotBlank() && it != "null" } ?: base.status
+        val origLang = json.optString("original_language").takeIf { it.isNotBlank() && it != "null" } ?: base.originalLanguage
+        val detailGenres = json.optJSONArray("genres")?.let { arr ->
+            (0 until arr.length()).mapNotNull { i ->
+                arr.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }
+            }
+        }?.take(4)?.takeIf { it.isNotEmpty() } ?: base.genres
+
+        val creditsObj = json.optJSONObject("credits")
+        val combinedPeople = mutableListOf<CastMember>()
+        val seenKeys = mutableSetOf<String>()
+
+        fun addMember(name: String, role: String, profilePath: String?) {
+            val cleanName = name.trim()
+            if (cleanName.isBlank()) return
+            val key = "${cleanName.lowercase()}|${role.lowercase()}"
+            if (seenKeys.add(key)) {
+                combinedPeople.add(
+                    CastMember(
+                        name = cleanName,
+                        role = role.ifBlank { "Cast" },
+                        profileUrl = profilePath?.takeIf { it.isNotBlank() && it != "null" }?.let { "$PROFILE_IMAGE_BASE_URL$it" }
+                    )
+                )
+            }
+        }
+
+        val crewArray = creditsObj?.optJSONArray("crew")
+        if (crewArray != null) {
+            for (i in 0 until crewArray.length()) {
+                val obj = crewArray.optJSONObject(i) ?: continue
+                val job = obj.optString("job")
+                if (job == "Director") {
+                    addMember(obj.optString("name"), "Director", obj.optString("profile_path"))
+                }
+            }
+        }
+        val castArray = creditsObj?.optJSONArray("cast")
+        if (castArray != null) {
+            for (i in 0 until minOf(castArray.length(), 10)) {
+                val obj = castArray.optJSONObject(i) ?: continue
+                addMember(obj.optString("name"), obj.optString("character"), obj.optString("profile_path"))
+            }
+        }
+        if (crewArray != null) {
+            for (i in 0 until crewArray.length()) {
+                if (combinedPeople.size >= 14) break
+                val obj = crewArray.optJSONObject(i) ?: continue
+                val job = obj.optString("job")
+                if (job == "Writer" || job == "Screenplay") {
+                    addMember(obj.optString("name"), "Writer", obj.optString("profile_path"))
+                }
+            }
+        }
+
+        return base.copy(
+            overview = json.optString("overview").takeIf { it.isNotBlank() } ?: base.overview,
+            genres = detailGenres,
+            originCountry = country,
+            runtimeMinutes = runtime,
+            seasonCount = seasons,
+            episodeCount = episodes,
+            tagline = tagline,
+            status = status,
+            originalLanguage = origLang,
+            cast = combinedPeople.ifEmpty { base.cast }
+        )
+    }
+
+    private fun countryDisplayName(code: String): String =
+        if (code.length == 2) {
+            runCatching {
+                java.util.Locale.Builder().setRegion(code).build().displayCountry.takeIf { it.isNotBlank() }
+            }.getOrNull() ?: code
+        } else {
+            code
+        }
 
     private fun HttpUrl.openJson(readAccessToken: String): JSONObject {
         val requestBuilder = Request.Builder().url(this).get()
@@ -146,6 +265,7 @@ class TmdbClient {
         const val BASE_URL = "https://api.themoviedb.org/3"
         const val IMAGE_BASE_URL = "https://image.tmdb.org/t/p/w500"
         const val BACKDROP_IMAGE_BASE_URL = "https://image.tmdb.org/t/p/w1280"
+        const val PROFILE_IMAGE_BASE_URL = "https://image.tmdb.org/t/p/w185"
 
         internal val sharedHttpClient: OkHttpClient by lazy {
             val bootstrapClient = OkHttpClient.Builder()
@@ -160,6 +280,19 @@ class TmdbClient {
 
         internal fun hasTmdbAuth(apiKey: String, readAccessToken: String): Boolean =
             apiKey.isNotBlank() || readAccessToken.isNotBlank()
+
+        internal fun buildDetailsUrl(
+            mediaType: String,
+            tmdbId: Int,
+            apiKey: String = ""
+        ): HttpUrl {
+            val builder = "$BASE_URL/$mediaType/$tmdbId".toHttpUrl().newBuilder()
+                .addQueryParameter("append_to_response", "credits")
+            if (apiKey.isNotBlank()) {
+                builder.addQueryParameter("api_key", apiKey)
+            }
+            return builder.build()
+        }
 
         internal fun buildSearchUrl(
             endpoint: String,

@@ -83,6 +83,7 @@ internal fun SettingsScreen(
     preferenceStore: PreferenceStore,
     progressVersion: Int,
     seekIncrementMs: Long,
+    autoPlayOnOpen: Boolean,
     autoPlayNext: Boolean,
     keepScreenAwake: Boolean,
     pictureInPictureEnabled: Boolean,
@@ -98,6 +99,7 @@ internal fun SettingsScreen(
     onRestoreRemoved: () -> Unit,
     onClearFolder: () -> Unit,
     onSeekIncrementChange: (Long) -> Unit,
+    onAutoPlayOnOpenChange: (Boolean) -> Unit,
     onAutoPlayNextChange: (Boolean) -> Unit,
     onKeepScreenAwakeChange: (Boolean) -> Unit,
     onPictureInPictureChange: (Boolean) -> Unit,
@@ -115,6 +117,7 @@ internal fun SettingsScreen(
     var showAppPicker by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
     var seekIncrement by remember(seekIncrementMs) { mutableLongStateOf(seekIncrementMs) }
+    var autoPlayOpen by remember(autoPlayOnOpen) { mutableStateOf(autoPlayOnOpen) }
     var autoPlay by remember(autoPlayNext) { mutableStateOf(autoPlayNext) }
     var keepAwake by remember(keepScreenAwake) { mutableStateOf(keepScreenAwake) }
     var pip by remember(pictureInPictureEnabled) { mutableStateOf(pictureInPictureEnabled) }
@@ -242,6 +245,11 @@ internal fun SettingsScreen(
                         modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
                     )
                     SettingsDivider()
+                    ToggleRow("Auto-play when opening title", autoPlayOpen) {
+                        autoPlayOpen = it
+                        onAutoPlayOnOpenChange(it)
+                    }
+                    SettingsDivider()
                     ToggleRow("Auto-play next episode", autoPlay) {
                         autoPlay = it
                         onAutoPlayNextChange(it)
@@ -298,12 +306,6 @@ internal fun SettingsScreen(
             }
         }
 
-        BottomNavigationBar(
-            active = BottomTab.SETTINGS,
-            onLibrary = onOpenLibrary,
-            onSearch = onOpenSearch,
-            onSettings = {}
-        )
     }
 
     if (showSeekDialog) {

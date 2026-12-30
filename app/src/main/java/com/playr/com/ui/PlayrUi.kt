@@ -524,36 +524,14 @@ internal fun AsyncVideoThumbnail(
     modifier: Modifier = Modifier,
     contentScale: androidx.compose.ui.layout.ContentScale = androidx.compose.ui.layout.ContentScale.Crop
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    var bitmap by remember(video.id) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    val context = LocalContext.current
+    var bitmap by remember(video.id) {
+        mutableStateOf(com.playr.com.playback.VideoFrameCache.peekBitmap(video.id))
+    }
 
     LaunchedEffect(video.id, video.uri) {
-        bitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching {
-                val thumbDir = java.io.File(context.cacheDir, "episode_thumbs").apply { mkdirs() }
-                val hash = java.security.MessageDigest.getInstance("SHA-256")
-                    .digest(video.id.toByteArray())
-                    .joinToString("") { "%02x".format(it) }
-                val thumbFile = java.io.File(thumbDir, "$hash.jpg")
-                if (!thumbFile.exists()) {
-                    val retriever = android.media.MediaMetadataRetriever()
-                    try {
-                        retriever.setDataSource(context, video.uri)
-                        val frame = retriever.getFrameAtTime(10_000_000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                            ?: retriever.getFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                        frame?.let { b ->
-                            thumbFile.outputStream().use { out ->
-                                b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, out)
-                            }
-                        }
-                    } finally {
-                        runCatching { retriever.release() }
-                    }
-                }
-                if (thumbFile.exists()) {
-                    android.graphics.BitmapFactory.decodeFile(thumbFile.absolutePath)
-                } else null
-            }.getOrNull()
+        if (bitmap == null) {
+            bitmap = com.playr.com.playback.VideoFrameCache.loadThumbnail(context, video.id, video.uri)
         }
     }
 
@@ -567,9 +545,7 @@ internal fun AsyncVideoThumbnail(
     } else {
         Box(
             modifier = modifier.background(
-                androidx.compose.ui.graphics.Brush.linearGradient(
-                    listOf(Color(0xFF14512D), Color(0xFF092014))
-                )
+                Brush.linearGradient(listOf(PlayrPanelAlt, PlayrPanel))
             )
         )
     }
@@ -622,53 +598,15 @@ internal fun FileInfoTags(
     }
 
     LaunchedEffect(video.uri) {
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val info = com.playr.com.playback.VideoFrameCache.loadTechnicalInfo(context, video.uri)
+        if (info != null) {
             val list = mutableListOf<String>()
-            val retriever = android.media.MediaMetadataRetriever()
-            try {
-                val uri = android.net.Uri.parse(video.uri.toString())
-                retriever.setDataSource(context, uri)
-
-                val width = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
-                val height = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
-                if (width != null && height != null) {
-                    val minDim = minOf(width, height)
-                    when {
-                        minDim >= 2160 || (width >= 3840 && height >= 2160) -> list.add("4K")
-                        minDim >= 1080 -> list.add("1080p")
-                        minDim >= 720 -> list.add("720p")
-                        minDim >= 480 -> list.add("480p")
-                        else -> list.add("${minDim}p")
-                    }
-                }
-
-                val duration = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
-                if (duration != null && duration > 0L) {
-                    list.add(formatDuration(duration))
-                }
-
-                val mimeType = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
-                if (mimeType != null) {
-                    when {
-                        mimeType.contains("video/hevc") || mimeType.contains("hevc") || mimeType.contains("h265") -> list.add("HEVC")
-                        mimeType.contains("video/avc") || mimeType.contains("h264") -> list.add("x264")
-                        mimeType.contains("video/av01") || mimeType.contains("av1") -> list.add("AV1")
-                        mimeType.contains("video/x-vnd.on2.vp9") || mimeType.contains("vp9") -> list.add("VP9")
-                    }
-                }
-
-                val name = video.displayName.uppercase()
-                if (name.contains("SUB") || name.contains("MULTI") || name.contains("DUAL")) {
-                    list.add("SUB")
-                }
-            } catch (e: Exception) {
-                // Ignore and fallback
-            } finally {
-                try {
-                    retriever.release()
-                } catch (e: Exception) {
-                    // Ignore
-                }
+            info.resolutionBadge?.let { list.add(it) }
+            info.durationMs?.let { list.add(formatDuration(it)) }
+            info.codecBadge?.let { list.add(it) }
+            val name = video.displayName.uppercase()
+            if (name.contains("SUB") || name.contains("MULTI") || name.contains("DUAL")) {
+                list.add("SUB")
             }
             if (list.isNotEmpty()) {
                 retrievedTags = list

@@ -18,12 +18,15 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.LocalMovies
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -33,7 +36,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,7 +47,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,10 +58,12 @@ import com.playr.com.data.MediaType
 import com.playr.com.data.PreferenceStore
 import com.playr.com.data.VideoItem
 import com.playr.com.data.WatchProgress
+import com.playr.com.playback.VideoFrameCache
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 internal data class ResolvedHistoryItem(
     val title: LibraryTitle,
@@ -69,7 +78,7 @@ internal fun HistoryScreen(
     progressVersion: Int,
     onBack: () -> Unit,
     onPlayVideo: (LibraryTitle, VideoItem) -> Unit,
-    onOpenDetail: (LibraryTitle) -> Unit,
+    onOpenDetail: (LibraryTitle, VideoItem) -> Unit,
     onClearAllHistory: () -> Unit,
     onRemoveFromHistory: (VideoItem) -> Unit
 ) {
@@ -81,7 +90,7 @@ internal fun HistoryScreen(
         for (title in titles) {
             for (video in title.videos) {
                 val prog = progressMap[video.id]
-                if (prog != null && prog.updatedAtMs > 0 && prog.positionMs > 0) {
+                if (prog != null && prog.updatedAtMs > 0L && prog.positionMs > 0L) {
                     list.add(ResolvedHistoryItem(title, video, prog))
                 }
             }
@@ -99,28 +108,40 @@ internal fun HistoryScreen(
             .background(PlayrBg)
             .statusBarsPadding()
     ) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .height(56.dp)
+                .padding(horizontal = 4.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = PlayrText)
-                }
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Watch History",
-                    color = PlayrText,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.align(Alignment.CenterStart)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    tint = PlayrText
                 )
             }
+            Text(
+                text = "Watch History",
+                color = PlayrText,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.align(Alignment.Center)
+            )
             if (historyItems.isNotEmpty()) {
-                IconButton(onClick = { showClearDialog = true }) {
-                    Icon(Icons.Default.Delete, contentDescription = "Clear History", tint = PlayrMuted)
+                IconButton(
+                    onClick = { showClearDialog = true },
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DeleteSweep,
+                        contentDescription = "Clear Watch History",
+                        tint = PlayrText
+                    )
                 }
             }
         }
@@ -137,7 +158,7 @@ internal fun HistoryScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        Icons.Default.PlayArrow,
+                        imageVector = Icons.Default.PlayArrow,
                         contentDescription = null,
                         tint = PlayrMuted,
                         modifier = Modifier.size(64.dp)
@@ -158,17 +179,17 @@ internal fun HistoryScreen(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
                 groupedHistory.forEach { (dateHeader, items) ->
                     item(key = "header_$dateHeader") {
                         Text(
                             text = dateHeader,
                             color = PlayrText,
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+                            modifier = Modifier.padding(top = 6.dp, bottom = 0.dp)
                         )
                     }
 
@@ -178,9 +199,8 @@ internal fun HistoryScreen(
                     ) { item ->
                         HistoryItemRow(
                             item = item,
-                            preferenceStore = preferenceStore,
                             onPlay = { onPlayVideo(item.title, item.video) },
-                            onOpenDetail = { onOpenDetail(item.title) },
+                            onOpenDetail = { onOpenDetail(item.title, item.video) },
                             onRemove = { onRemoveFromHistory(item.video) }
                         )
                     }
@@ -217,95 +237,91 @@ internal fun HistoryScreen(
 @Composable
 private fun HistoryItemRow(
     item: ResolvedHistoryItem,
-    preferenceStore: PreferenceStore,
     onPlay: () -> Unit,
     onOpenDetail: () -> Unit,
     onRemove: () -> Unit
 ) {
+    val context = LocalContext.current
     val (title, video, progress) = item
-    val metadata = remember(title.id) { preferenceStore.getMetadata(title.id) }
-    val imageUrl = metadata?.backdropUrl ?: metadata?.posterUrl
-
-    val positionSeconds = progress.positionMs / 1000
-    val durationSeconds = progress.durationMs / 1000
-    val remainingSeconds = (durationSeconds - positionSeconds).coerceAtLeast(0)
-    val durationText = if (remainingSeconds > 0) {
-        val mins = remainingSeconds / 60
-        val secs = remainingSeconds % 60
-        String.format(Locale.US, "%d:%02d left", mins, secs)
-    } else {
-        "Watched"
+    var durationMs by remember(video.id, progress.durationMs) {
+        mutableLongStateOf(
+            progress.durationMs.takeIf { it > 1_000L }
+                ?: VideoFrameCache.peekInfo(video.uri.toString())?.durationMs?.takeIf { it > 0L }
+                ?: 0L
+        )
     }
 
-    val watchedPercent = if (progress.durationMs > 0) {
-        (progress.positionMs.toFloat() / progress.durationMs.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
+    LaunchedEffect(video.uri, durationMs) {
+        if (durationMs <= 0L) {
+            VideoFrameCache.loadTechnicalInfo(context, video.uri)?.durationMs?.takeIf { it > 0L }?.let {
+                durationMs = it
+            }
+        }
     }
+
+    val watchedFraction = if (durationMs > 0L) {
+        (progress.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        progress.fraction
+    }
+    val watchedPercent = (watchedFraction * 100f).roundToInt().coerceIn(0, 100)
+    val isFinished = progress.isFinished || watchedPercent >= 98
+    val statusText = if (isFinished) "Finished" else "$watchedPercent% watched"
 
     var showMenu by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(PlayrPanelAlt)
             .clickable(onClick = onPlay)
-            .padding(8.dp),
+            .padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.Top
     ) {
         Box(
             modifier = Modifier
-                .size(width = 130.dp, height = 73.dp)
+                .size(width = 140.dp, height = 79.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(Brush.linearGradient(title.posterColors())),
-            contentAlignment = Alignment.Center
+                .background(PlayrPanel)
         ) {
-            if (imageUrl != null) {
-                AsyncCachedImage(
-                    imageUrl = imageUrl,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Icon(
-                    Icons.Default.PlayArrow,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.7f),
-                    modifier = Modifier.size(32.dp)
-                )
-            }
+            AsyncVideoThumbnail(
+                video = video,
+                modifier = Modifier.fillMaxSize()
+            )
 
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(4.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Color.Black.copy(alpha = 0.75f))
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                    .padding(6.dp)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = if (title.mediaType == MediaType.SERIES) "TV" else "MOVIE",
-                    color = Color.White,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold
+                Icon(
+                    imageVector = if (title.mediaType == MediaType.SERIES) Icons.Default.Tv else Icons.Default.LocalMovies,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(12.dp)
                 )
             }
 
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(bottom = 6.dp, end = 4.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Color.Black.copy(alpha = 0.85f))
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-            ) {
-                Text(
-                    text = durationText,
-                    color = Color.White,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium
-                )
+            if (durationMs > 0L) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 6.dp, bottom = 7.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                ) {
+                    Text(
+                        text = formatHistoryDuration(durationMs),
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             }
 
             Box(
@@ -313,88 +329,123 @@ private fun HistoryItemRow(
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
                     .height(3.dp)
-                    .background(Color.Black.copy(alpha = 0.5f))
+                    .background(Color.White.copy(alpha = 0.2f))
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(watchedPercent)
+                        .fillMaxWidth(if (isFinished) 1f else watchedFraction.coerceAtLeast(0.02f))
                         .fillMaxHeight()
-                        .background(PlayrAccent)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(PlayrAccentSoft, PlayrAccent)
+                            )
+                        )
                 )
             }
         }
 
         Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            modifier = Modifier
+                .weight(1f)
+                .height(79.dp),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = title.displayTitle,
-                color = PlayrText,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (title.mediaType == MediaType.SERIES) {
-                val epText = "S%02d E%02d · %s".format(
-                    video.parsed.season ?: 1,
-                    video.parsed.episode ?: 1,
-                    video.displayEpisodeTitle
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = epText,
-                    color = PlayrMuted,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    text = title.displayTitle,
+                    color = PlayrText,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    lineHeight = 18.sp
                 )
-            } else {
-                Text(
-                    text = video.displayName,
-                    color = PlayrMuted,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (title.mediaType == MediaType.SERIES && video.parsed.season != null && video.parsed.episode != null) {
+                    Text(
+                        text = "S%02d E%02d".format(video.parsed.season, video.parsed.episode),
+                        color = PlayrText.copy(alpha = 0.85f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
             }
-            val statusText = if (watchedPercent >= 0.95f) "Finished" else "${(watchedPercent * 100).toInt()}% watched"
             Text(
                 text = statusText,
-                color = PlayrAccent,
+                color = PlayrMuted,
                 fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.Normal,
+                maxLines = 1
             )
         }
 
-        Box {
-            IconButton(
-                onClick = { showMenu = true },
-                modifier = Modifier.size(36.dp)
-            ) {
-                Icon(Icons.Default.MoreVert, contentDescription = "Options", tint = PlayrMuted)
+        Column(
+            modifier = Modifier.height(79.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Box {
+                IconButton(
+                    onClick = { showMenu = true },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Options",
+                        tint = PlayrMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                DropdownMenu(
+                    expanded = showMenu,
+                    onDismissRequest = { showMenu = false },
+                    modifier = Modifier.background(PlayrPanelAlt)
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Go to title details", color = PlayrText) },
+                        onClick = {
+                            showMenu = false
+                            onOpenDetail()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Remove from watch history", color = PlayrText) },
+                        onClick = {
+                            showMenu = false
+                            onRemove()
+                        }
+                    )
+                }
             }
-            DropdownMenu(
-                expanded = showMenu,
-                onDismissRequest = { showMenu = false },
-                modifier = Modifier.background(PlayrPanelAlt)
+
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(PlayrText)
+                    .clickable(onClick = onPlay),
+                contentAlignment = Alignment.Center
             ) {
-                DropdownMenuItem(
-                    text = { Text("Remove from watch history", color = PlayrText) },
-                    onClick = {
-                        showMenu = false
-                        onRemove()
-                    }
-                )
-                DropdownMenuItem(
-                    text = { Text("Go to title details", color = PlayrText) },
-                    onClick = {
-                        showMenu = false
-                        onOpenDetail()
-                    }
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = "Resume",
+                    tint = PlayrBg,
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
+    }
+}
+
+private fun formatHistoryDuration(durationMs: Long): String {
+    val totalSeconds = (durationMs / 1000L).coerceAtLeast(0L)
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.US, "%02d:%02d", minutes, seconds)
     }
 }
 
@@ -416,9 +467,9 @@ private fun formatHistoryGroupDate(timestampMs: Long): String {
     }
 
     val pattern = if (Calendar.getInstance().get(Calendar.YEAR) == itemCal.get(Calendar.YEAR)) {
-        "MMM dd"
+        "MMM.dd"
     } else {
-        "MMM dd, yyyy"
+        "MMM.dd, yyyy"
     }
     return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(timestampMs))
 }

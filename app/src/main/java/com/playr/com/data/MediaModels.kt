@@ -54,6 +54,12 @@ data class ExternalVideoApp(
     val icon: Drawable?
 )
 
+data class CastMember(
+    val name: String,
+    val role: String,
+    val profileUrl: String? = null
+)
+
 data class TitleMetadata(
     val title: String,
     val overview: String,
@@ -62,7 +68,17 @@ data class TitleMetadata(
     val genres: List<String>,
     val posterUrl: String?,
     val backdropUrl: String? = null,
-    val fetchedAtMs: Long = System.currentTimeMillis()
+    val fetchedAtMs: Long = System.currentTimeMillis(),
+    val tmdbId: Int? = null,
+    val mediaType: String? = null,
+    val originCountry: String? = null,
+    val runtimeMinutes: Int? = null,
+    val seasonCount: Int? = null,
+    val episodeCount: Int? = null,
+    val tagline: String? = null,
+    val status: String? = null,
+    val originalLanguage: String? = null,
+    val cast: List<CastMember> = emptyList()
 )
 
 data class ParsedFilename(

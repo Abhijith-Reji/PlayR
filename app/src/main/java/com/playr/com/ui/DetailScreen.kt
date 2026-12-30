@@ -323,17 +323,6 @@ internal fun DetailScreen(
                     ) {
                         Icon(Icons.Default.Share, contentDescription = "Share", tint = PlayrText)
                     }
-                    Box {
-                        IconButton(
-                            onClick = { menuOpen = true },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(24.dp))
-                                .background(PlayrPanelAlt)
-                        ) {
-                            Icon(Icons.Default.LocalOffer, contentDescription = "Category", tint = PlayrText)
-                        }
-                    }
                 }
 
                 Text(

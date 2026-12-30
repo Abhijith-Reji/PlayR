@@ -124,6 +124,13 @@ class PreferenceStore(context: Context) {
         prefs.edit().putLong(KEY_SEEK_INCREMENT_MS, value.coerceIn(5_000L, 60_000L)).apply()
     }
 
+    fun getAutoPlayOnOpen(): Boolean =
+        prefs.getBoolean(KEY_AUTO_PLAY_ON_OPEN, true)
+
+    fun setAutoPlayOnOpen(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_PLAY_ON_OPEN, enabled).apply()
+    }
+
     fun getAutoPlayNext(): Boolean =
         prefs.getBoolean(KEY_AUTO_PLAY_NEXT, true)
 
@@ -172,6 +179,17 @@ class PreferenceStore(context: Context) {
         val payload = prefs.getString(metadataKey(titleId), null) ?: return null
         return runCatching {
             val obj = JSONObject(payload)
+            val castList = obj.optJSONArray("cast")?.let { array ->
+                (0 until array.length()).mapNotNull { i ->
+                    val item = array.optJSONObject(i) ?: return@mapNotNull null
+                    val name = item.optString("name").takeIf(String::isNotBlank) ?: return@mapNotNull null
+                    CastMember(
+                        name = name,
+                        role = item.optString("role").ifBlank { "Cast" },
+                        profileUrl = item.optString("profileUrl").takeIf(String::isNotBlank)
+                    )
+                }
+            }.orEmpty()
             TitleMetadata(
                 title = obj.optString("title"),
                 overview = obj.optString("overview"),
@@ -182,12 +200,32 @@ class PreferenceStore(context: Context) {
                 }.orEmpty(),
                 posterUrl = obj.optString("posterUrl").takeIf { it.isNotBlank() },
                 backdropUrl = obj.optString("backdropUrl").takeIf { it.isNotBlank() },
-                fetchedAtMs = obj.optLong("fetchedAtMs")
+                fetchedAtMs = obj.optLong("fetchedAtMs"),
+                tmdbId = obj.optInt("tmdbId").takeIf { it > 0 },
+                mediaType = obj.optString("mediaType").takeIf { it.isNotBlank() },
+                originCountry = obj.optString("originCountry").takeIf { it.isNotBlank() },
+                runtimeMinutes = obj.optInt("runtimeMinutes").takeIf { it > 0 },
+                seasonCount = obj.optInt("seasonCount").takeIf { it > 0 },
+                episodeCount = obj.optInt("episodeCount").takeIf { it > 0 },
+                tagline = obj.optString("tagline").takeIf { it.isNotBlank() },
+                status = obj.optString("status").takeIf { it.isNotBlank() },
+                originalLanguage = obj.optString("originalLanguage").takeIf { it.isNotBlank() },
+                cast = castList
             )
         }.getOrNull()
     }
 
     fun setMetadata(titleId: String, metadata: TitleMetadata) {
+        val castArray = JSONArray().apply {
+            metadata.cast.forEach { member ->
+                put(
+                    JSONObject()
+                        .put("name", member.name)
+                        .put("role", member.role)
+                        .put("profileUrl", member.profileUrl.orEmpty())
+                )
+            }
+        }
         val obj = JSONObject()
             .put("title", metadata.title)
             .put("overview", metadata.overview)
@@ -197,6 +235,16 @@ class PreferenceStore(context: Context) {
             .put("posterUrl", metadata.posterUrl.orEmpty())
             .put("backdropUrl", metadata.backdropUrl.orEmpty())
             .put("fetchedAtMs", metadata.fetchedAtMs)
+            .put("tmdbId", metadata.tmdbId ?: 0)
+            .put("mediaType", metadata.mediaType.orEmpty())
+            .put("originCountry", metadata.originCountry.orEmpty())
+            .put("runtimeMinutes", metadata.runtimeMinutes ?: 0)
+            .put("seasonCount", metadata.seasonCount ?: 0)
+            .put("episodeCount", metadata.episodeCount ?: 0)
+            .put("tagline", metadata.tagline.orEmpty())
+            .put("status", metadata.status.orEmpty())
+            .put("originalLanguage", metadata.originalLanguage.orEmpty())
+            .put("cast", castArray)
         prefs.edit().putString(metadataKey(titleId), obj.toString()).apply()
     }
 
@@ -281,6 +329,7 @@ class PreferenceStore(context: Context) {
         const val KEY_PROGRESS_PREFIX = "progress:"
         const val KEY_METADATA_PREFIX = "metadata:"
         const val KEY_SEEK_INCREMENT_MS = "seek_increment_ms"
+        const val KEY_AUTO_PLAY_ON_OPEN = "auto_play_on_open"
         const val KEY_AUTO_PLAY_NEXT = "auto_play_next"
         const val KEY_KEEP_SCREEN_AWAKE = "keep_screen_awake"
         const val KEY_PIP_ENABLED = "pip_enabled"

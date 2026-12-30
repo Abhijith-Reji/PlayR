@@ -2,7 +2,7 @@ package com.playr.com
 
 import androidx.media3.common.MimeTypes
 import com.playr.com.data.TmdbClient
-import com.playr.com.ui.resolveSubtitleMimeType
+import com.playr.com.ui.player.resolveSubtitleMimeType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

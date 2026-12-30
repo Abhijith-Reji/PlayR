@@ -38,7 +38,11 @@ class VideoThumbnailRetriever(
     fun initialize(duration: Long) {
         if (duration <= 0L || durationMs == duration || isFormatUnsupported || isReleased) return
         durationMs = duration
-        intervalMs = (duration / 80L).coerceIn(5_000L, 30_000L)
+        intervalMs = if (duration < 120_000L) {
+            (duration / 40L).coerceIn(500L, 5_000L)
+        } else {
+            (duration / 80L).coerceIn(5_000L, 30_000L)
+        }
 
         extractJob?.cancel()
         extractJob = scope.launch {
@@ -132,20 +136,26 @@ class VideoThumbnailRetriever(
     private fun extractFrame(retriever: MediaMetadataRetriever, timeMs: Long): Bitmap? {
         val timeUs = timeMs * 1000L
         return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                retriever.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 240, 135)
-                    ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let { scaleBitmap(it) }
+            val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                retriever.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 320)
+                    ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
             } else {
-                retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let { scaleBitmap(it) }
+                retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
             }
+            raw?.let(::scaleBitmap)
         } catch (_: Exception) {
             null
         }
     }
 
     private fun scaleBitmap(bitmap: Bitmap): Bitmap {
-        if (bitmap.width <= 240 && bitmap.height <= 135) return bitmap
-        val scaled = Bitmap.createScaledBitmap(bitmap, 240, 135, true)
+        val maxSide = 320
+        if (bitmap.width <= maxSide && bitmap.height <= maxSide) return bitmap
+        if (bitmap.width <= 0 || bitmap.height <= 0) return bitmap
+        val ratio = minOf(maxSide.toFloat() / bitmap.width, maxSide.toFloat() / bitmap.height)
+        val targetW = (bitmap.width * ratio).toInt().coerceAtLeast(1)
+        val targetH = (bitmap.height * ratio).toInt().coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
         if (scaled != bitmap) {
             bitmap.recycle()
         }

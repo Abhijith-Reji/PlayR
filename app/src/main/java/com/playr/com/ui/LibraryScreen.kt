@@ -196,12 +196,6 @@ internal fun LibraryScreen(
 
 
 
-        BottomNavigationBar(
-            active = BottomTab.LIBRARY,
-            onLibrary = {},
-            onSearch = onOpenSearch,
-            onSettings = onOpenSettings
-        )
     }
 }
 

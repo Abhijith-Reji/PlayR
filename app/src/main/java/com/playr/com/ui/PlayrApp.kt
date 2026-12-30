@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
@@ -68,6 +69,18 @@ fun PlayrApp() {
             } else {
                 backStack.add(newScreen)
             }
+        }
+    }
+
+    fun navigateToRootTab(tabScreen: AppScreen) {
+        if (backStack.lastOrNull() == tabScreen) return
+        val currentIdx = rootTabIndex(backStack.lastOrNull())
+        val targetIdx = rootTabIndex(tabScreen)
+        isPush = targetIdx >= currentIdx
+        backStack.clear()
+        backStack.add(AppScreen.Library)
+        if (tabScreen != AppScreen.Library) {
+            backStack.add(tabScreen)
         }
     }
 
@@ -139,15 +152,34 @@ fun PlayrApp() {
         }
     }
 
-    fun playVideo(title: LibraryTitle, video: VideoItem) {
+    fun playVideo(
+        title: LibraryTitle,
+        video: VideoItem,
+        autoPlay: Boolean = preferenceStore.getAutoPlayOnOpen(),
+        showDetails: Boolean = false
+    ) {
         miniPlayer = NowPlaying(title.id, video.id)
         when (playbackMethod) {
-            PlaybackMethod.BUILT_IN -> navigateTo(AppScreen.Player(title.id, video.id))
+            PlaybackMethod.BUILT_IN -> navigateTo(
+                AppScreen.Player(
+                    titleId = title.id,
+                    videoId = video.id,
+                    autoPlay = autoPlay,
+                    showDetails = showDetails
+                )
+            )
             PlaybackMethod.ALWAYS_ASK -> {
                 val launched = ExternalPlayerSupport.launchChooser(context, video.uri)
                 if (!launched) {
                     scanError = "No compatible external player found"
-                    navigateTo(AppScreen.Player(title.id, video.id))
+                    navigateTo(
+                        AppScreen.Player(
+                            titleId = title.id,
+                            videoId = video.id,
+                            autoPlay = autoPlay,
+                            showDetails = showDetails
+                        )
+                    )
                 }
             }
             PlaybackMethod.SPECIFIC_APP -> {
@@ -155,9 +187,44 @@ fun PlayrApp() {
                 val launched = packageName != null && ExternalPlayerSupport.launchSpecific(context, video.uri, packageName)
                 if (!launched) {
                     scanError = "Selected external player is not available"
-                    navigateTo(AppScreen.Player(title.id, video.id))
+                    navigateTo(
+                        AppScreen.Player(
+                            titleId = title.id,
+                            videoId = video.id,
+                            autoPlay = autoPlay,
+                            showDetails = showDetails
+                        )
+                    )
                 }
             }
+        }
+    }
+
+    fun openTitle(title: LibraryTitle) {
+        if (playbackMethod == PlaybackMethod.BUILT_IN) {
+            playVideo(
+                title = title,
+                video = title.resumeVideo(preferenceStore),
+                autoPlay = preferenceStore.getAutoPlayOnOpen(),
+                showDetails = false
+            )
+        } else {
+            navigateTo(AppScreen.Detail(title.id))
+        }
+    }
+
+    fun openTitleDetails(title: LibraryTitle, video: VideoItem = title.resumeVideo(preferenceStore)) {
+        if (playbackMethod == PlaybackMethod.BUILT_IN) {
+            navigateTo(
+                AppScreen.Player(
+                    titleId = title.id,
+                    videoId = video.id,
+                    autoPlay = false,
+                    showDetails = true
+                )
+            )
+        } else {
+            navigateTo(AppScreen.Detail(title.id))
         }
     }
 
@@ -186,12 +253,19 @@ fun PlayrApp() {
         metadataVersion += 1
     }
 
-    fun markTitleWatched(title: LibraryTitle) {
-        title.videos.forEach { video ->
-            val duration = preferenceStore.getProgress(video.id).durationMs.takeIf { it > 0L } ?: 1L
+    fun markVideosWatched(videos: List<VideoItem>) {
+        videos.forEach { video ->
+            val cachedDur = com.playr.com.playback.VideoFrameCache.peekInfo(video.uri.toString())?.durationMs
+            val duration = preferenceStore.getProgress(video.id).durationMs.takeIf { it > 1_000L }
+                ?: cachedDur?.takeIf { it > 0L }
+                ?: 1L
             preferenceStore.setProgress(video.id, duration, duration)
         }
         progressVersion += 1
+    }
+
+    fun markTitleWatched(title: LibraryTitle) {
+        markVideosWatched(title.videos)
     }
 
     fun clearTitleProgress(title: LibraryTitle) {
@@ -355,25 +429,70 @@ fun PlayrApp() {
                 .filter { it.matchesFilter(selectedFilter) }
         )
         val latestAddedAt = visibleTitles().mapNotNull { it.addedAtMs }.maxOrNull()
+        val activeRootTab = when (screen) {
+            AppScreen.Library -> BottomTab.LIBRARY
+            AppScreen.Search -> BottomTab.SEARCH
+            AppScreen.Settings -> BottomTab.SETTINGS
+            else -> null
+        }
+        var lastRootTab by remember { mutableStateOf(BottomTab.LIBRARY) }
+        if (activeRootTab != null) {
+            lastRootTab = activeRootTab
+        }
 
-        AnimatedContent(
-            targetState = screen,
-            transitionSpec = {
-                val isRootTransition = (initialState is AppScreen.Library || initialState is AppScreen.Search || initialState is AppScreen.Settings) &&
-                                       (targetState is AppScreen.Library || targetState is AppScreen.Search || targetState is AppScreen.Settings)
-                if (isRootTransition) {
-                    androidx.compose.animation.fadeIn(animationSpec = androidx.compose.animation.core.tween(200)) togetherWith
-                    androidx.compose.animation.fadeOut(animationSpec = androidx.compose.animation.core.tween(200))
-                } else if (isPush) {
-                    androidx.compose.animation.slideInHorizontally(animationSpec = androidx.compose.animation.core.tween(300)) { it } togetherWith
-                    androidx.compose.animation.slideOutHorizontally(animationSpec = androidx.compose.animation.core.tween(300)) { -it }
-                } else {
-                    androidx.compose.animation.slideInHorizontally(animationSpec = androidx.compose.animation.core.tween(300)) { -it } togetherWith
-                    androidx.compose.animation.slideOutHorizontally(animationSpec = androidx.compose.animation.core.tween(300)) { it }
-                }
-            },
-            label = "ScreenTransition"
-        ) { activeScreen ->
+        androidx.compose.foundation.layout.Column(modifier = Modifier.fillMaxSize()) {
+            AnimatedContent(
+                targetState = screen,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                transitionSpec = {
+                    val fromTab = rootTabIndex(initialState)
+                    val toTab = rootTabIndex(targetState)
+                    val isRootTransition = fromTab >= 0 && toTab >= 0
+                    if (isRootTransition) {
+                        val forward = toTab > fromTab
+                        val slideOffset: (Int) -> Int = { fullWidth ->
+                            if (forward) fullWidth / 6 else -fullWidth / 6
+                        }
+                        val exitOffset: (Int) -> Int = { fullWidth ->
+                            if (forward) -fullWidth / 6 else fullWidth / 6
+                        }
+                        (androidx.compose.animation.slideInHorizontally(
+                            animationSpec = androidx.compose.animation.core.tween(
+                                durationMillis = 220,
+                                easing = androidx.compose.animation.core.FastOutSlowInEasing
+                            ),
+                            initialOffsetX = slideOffset
+                        ) + androidx.compose.animation.fadeIn(
+                            animationSpec = androidx.compose.animation.core.tween(200)
+                        )) togetherWith (androidx.compose.animation.slideOutHorizontally(
+                            animationSpec = androidx.compose.animation.core.tween(
+                                durationMillis = 220,
+                                easing = androidx.compose.animation.core.FastOutSlowInEasing
+                            ),
+                            targetOffsetX = exitOffset
+                        ) + androidx.compose.animation.fadeOut(
+                            animationSpec = androidx.compose.animation.core.tween(160)
+                        ))
+                    } else if (isPush) {
+                        (androidx.compose.animation.slideInHorizontally(
+                            animationSpec = androidx.compose.animation.core.tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                        ) { it } + androidx.compose.animation.fadeIn(
+                            animationSpec = androidx.compose.animation.core.tween(180)
+                        )) togetherWith androidx.compose.animation.slideOutHorizontally(
+                            animationSpec = androidx.compose.animation.core.tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                        ) { -it / 4 }
+                    } else {
+                        androidx.compose.animation.slideInHorizontally(
+                            animationSpec = androidx.compose.animation.core.tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                        ) { -it / 4 } togetherWith (androidx.compose.animation.slideOutHorizontally(
+                            animationSpec = androidx.compose.animation.core.tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                        ) { it } + androidx.compose.animation.fadeOut(
+                            animationSpec = androidx.compose.animation.core.tween(180)
+                        ))
+                    }
+                },
+                label = "ScreenTransition"
+            ) { activeScreen ->
             when (activeScreen) {
             AppScreen.Library -> LibraryScreen(
                 gridState = libraryGridState,
@@ -393,10 +512,10 @@ fun PlayrApp() {
                 onFilterChange = { selectedFilter = it },
                 onSortChange = { selectedSort = it },
                 onChooseFolder = { folderPicker.launch(rootUri) },
-                onOpenSearch = { navigateTo(AppScreen.Search) },
-                onOpenSettings = { navigateTo(AppScreen.Settings) },
-                onOpenTitle = { navigateTo(AppScreen.Detail(it.id)) },
-                onPlayVideo = ::playVideo,
+                onOpenSearch = { navigateToRootTab(AppScreen.Search) },
+                onOpenSettings = { navigateToRootTab(AppScreen.Settings) },
+                onOpenTitle = ::openTitle,
+                onPlayVideo = { t, v -> playVideo(t, v) },
                 onTitleAction = { title, action ->
                     when (action) {
                         TitleQuickAction.MARK_WATCHED -> markTitleWatched(title)
@@ -426,9 +545,9 @@ fun PlayrApp() {
                 metadataVersion = metadataVersion,
                 onQueryChange = { searchQuery = it },
                 onBack = { navigateBack() },
-                onOpenTitle = { navigateTo(AppScreen.Detail(it.id)) },
-                onOpenLibrary = { navigateToRoot() },
-                onOpenSettings = { navigateTo(AppScreen.Settings) }
+                onOpenTitle = ::openTitle,
+                onOpenLibrary = { navigateToRootTab(AppScreen.Library) },
+                onOpenSettings = { navigateToRootTab(AppScreen.Settings) }
             )
             }
 
@@ -465,19 +584,16 @@ fun PlayrApp() {
                                 callback(result)
                             }
                         },
-                        onApplyMetadata = {
-                            preferenceStore.setMetadata(title.id, it)
-                            metadataVersion += 1
+                        onApplyMetadata = { selected ->
+                            scope.launch {
+                                val enriched = runCatching { tmdbClient.enrichWithDetails(selected) }.getOrDefault(selected)
+                                preferenceStore.setMetadata(title.id, enriched)
+                                metadataVersion += 1
+                            }
                         },
                         onShare = { shareVideo(title.resumeVideo(preferenceStore)) },
                         onMarkSeasonWatched = { season ->
-                            title.videos
-                                .filter { (it.parsed.season ?: 0) == season }
-                                .forEach { video ->
-                                    val duration = preferenceStore.getProgress(video.id).durationMs.takeIf { it > 0L } ?: 1L
-                                    preferenceStore.setProgress(video.id, duration, duration)
-                                }
-                            progressVersion += 1
+                            markVideosWatched(title.videos.filter { (it.parsed.season ?: 0) == season })
                         },
                         onPlayVideo = { playVideo(title, it) }
                     )
@@ -499,12 +615,18 @@ fun PlayrApp() {
                     PlayerScreen(
                         title = title,
                         video = video,
+                        allLibraryTitles = visibleTitles(),
+                        preferenceStore = preferenceStore,
+                        progressVersion = progressVersion,
+                        metadataVersion = metadataVersion,
                         initialProgress = preferenceStore.getProgress(video.id),
                         seekIncrementMs = preferenceStore.getSeekIncrementMs(),
                         autoPlayNext = preferenceStore.getAutoPlayNext(),
                         keepScreenAwake = preferenceStore.getKeepScreenAwake(),
                         pictureInPictureEnabled = preferenceStore.getPictureInPictureEnabled(),
                         sleepTimerMinutes = preferenceStore.getSleepTimerMinutes(),
+                        initialAutoPlay = activeScreen.autoPlay,
+                        initialShowDetails = activeScreen.showDetails,
                         onBack = {
                             miniPlayer = NowPlaying(title.id, video.id)
                             navigateBack()
@@ -513,12 +635,65 @@ fun PlayrApp() {
                             preferenceStore.setProgress(video.id, positionMs, durationMs)
                             progressVersion += 1
                         },
+                        onSelectVideo = { nextVideo ->
+                            playVideo(title, nextVideo, autoPlay = true, showDetails = false)
+                        },
+                        onSelectRelatedTitle = { related ->
+                            playVideo(
+                                title = related,
+                                video = related.resumeVideo(preferenceStore),
+                                autoPlay = preferenceStore.getAutoPlayOnOpen(),
+                                showDetails = false
+                            )
+                        },
                         onPlayNext = title.nextEpisodeAfter(video)?.let { next ->
-                            { playVideo(title, next) }
+                            { playVideo(title, next, autoPlay = true, showDetails = false) }
                         },
                         onPlayPrevious = title.previousEpisodeBefore(video)?.let { previous ->
-                            { playVideo(title, previous) }
-                        }
+                            { playVideo(title, previous, autoPlay = true, showDetails = false) }
+                        },
+                        onToggleFavorite = {
+                            preferenceStore.setFavorite(title.id, !preferenceStore.isFavorite(title.id))
+                            progressVersion += 1
+                        },
+                        onShare = { shareVideo(video) },
+                        onOpenExternal = {
+                            if (!ExternalPlayerSupport.launchChooser(context, video.uri)) {
+                                scanError = "No compatible external player found"
+                            }
+                        },
+                        onRenameTitle = { renameTitle(title.id, it) },
+                        onRenameCategoryLabel = { label ->
+                            preferenceStore.setCategoryLabel(title.id, label)
+                            progressVersion += 1
+                        },
+                        onCategoryChange = { setTitleCategory(title.id, it) },
+                        onResetCategory = { resetTitleCategory(title.id) },
+                        onRefetchMetadata = {
+                            fetchMetadataFor(listOf(title), force = true)
+                            scanMessage = "Refreshing metadata"
+                        },
+                        onSearchMetadata = { keyword, page, callback ->
+                            scope.launch {
+                                val result = runCatching { tmdbClient.searchMulti(keyword, page) }
+                                callback(result)
+                            }
+                        },
+                        onApplyMetadata = { selected ->
+                            scope.launch {
+                                val enriched = runCatching { tmdbClient.enrichWithDetails(selected) }.getOrDefault(selected)
+                                preferenceStore.setMetadata(title.id, enriched)
+                                metadataVersion += 1
+                            }
+                        },
+                        onMarkSeasonWatched = { season ->
+                            markVideosWatched(title.videos.filter { (it.parsed.season ?: 0) == season })
+                        },
+                        onRemoveFromLibrary = { removeTitleFromLibrary(title) },
+                        onDeleteFiles = { deleteTitleFiles(title) },
+                        onAutoPlayNextChange = { preferenceStore.setAutoPlayNext(it) },
+                        onKeepScreenAwakeChange = { preferenceStore.setKeepScreenAwake(it) },
+                        onSleepTimerChange = { preferenceStore.setSleepTimerMinutes(it) }
                     )
                 }
             }
@@ -531,6 +706,7 @@ fun PlayrApp() {
                 preferenceStore = preferenceStore,
                 progressVersion = progressVersion,
                 seekIncrementMs = preferenceStore.getSeekIncrementMs(),
+                autoPlayOnOpen = preferenceStore.getAutoPlayOnOpen(),
                 autoPlayNext = preferenceStore.getAutoPlayNext(),
                 keepScreenAwake = preferenceStore.getKeepScreenAwake(),
                 pictureInPictureEnabled = preferenceStore.getPictureInPictureEnabled(),
@@ -539,8 +715,8 @@ fun PlayrApp() {
                 externalApps = externalApps,
                 selectedExternalPackage = selectedExternalPackage,
                 onBack = { navigateBack() },
-                onOpenLibrary = { navigateToRoot() },
-                onOpenSearch = { navigateTo(AppScreen.Search) },
+                onOpenLibrary = { navigateToRootTab(AppScreen.Library) },
+                onOpenSearch = { navigateToRootTab(AppScreen.Search) },
                 onChooseFolder = { folderPicker.launch(rootUri) },
                 onRescan = { rootUri?.let { scan(it) } },
                 onRestoreRemoved = {
@@ -554,6 +730,7 @@ fun PlayrApp() {
                     navigateToRoot()
                 },
                 onSeekIncrementChange = { preferenceStore.setSeekIncrementMs(it) },
+                onAutoPlayOnOpenChange = { preferenceStore.setAutoPlayOnOpen(it) },
                 onAutoPlayNextChange = { preferenceStore.setAutoPlayNext(it) },
                 onKeepScreenAwakeChange = { preferenceStore.setKeepScreenAwake(it) },
                 onPictureInPictureChange = { preferenceStore.setPictureInPictureEnabled(it) },
@@ -599,8 +776,8 @@ fun PlayrApp() {
                     preferenceStore = preferenceStore,
                     progressVersion = progressVersion,
                     onBack = { navigateBack() },
-                    onPlayVideo = ::playVideo,
-                    onOpenDetail = { navigateTo(AppScreen.Detail(it.id)) },
+                    onPlayVideo = { t, v -> playVideo(t, v) },
+                    onOpenDetail = { t, v -> openTitleDetails(t, v) },
                     onClearAllHistory = {
                         preferenceStore.clearAllProgress()
                         progressVersion += 1
@@ -612,8 +789,37 @@ fun PlayrApp() {
                 )
             }
             }
+            }
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = activeRootTab != null,
+                enter = androidx.compose.animation.slideInVertically(
+                    animationSpec = androidx.compose.animation.core.tween(220)
+                ) { it } + androidx.compose.animation.fadeIn(
+                    animationSpec = androidx.compose.animation.core.tween(180)
+                ),
+                exit = androidx.compose.animation.slideOutVertically(
+                    animationSpec = androidx.compose.animation.core.tween(180)
+                ) { it } + androidx.compose.animation.fadeOut(
+                    animationSpec = androidx.compose.animation.core.tween(140)
+                )
+            ) {
+                BottomNavigationBar(
+                    active = lastRootTab,
+                    onLibrary = { navigateToRootTab(AppScreen.Library) },
+                    onSearch = { navigateToRootTab(AppScreen.Search) },
+                    onSettings = { navigateToRootTab(AppScreen.Settings) }
+                )
+            }
         }
     }
+}
+
+private fun rootTabIndex(screen: AppScreen?): Int = when (screen) {
+    AppScreen.Library -> 0
+    AppScreen.Search -> 1
+    AppScreen.Settings -> 2
+    else -> -1
 }
 
 private fun deleteDocumentOrFile(contentResolver: android.content.ContentResolver, uri: Uri): Boolean =
@@ -674,7 +880,12 @@ private sealed interface AppScreen {
     data object Library : AppScreen
     data object Search : AppScreen
     data class Detail(val titleId: String) : AppScreen
-    data class Player(val titleId: String, val videoId: String) : AppScreen
+    data class Player(
+        val titleId: String,
+        val videoId: String,
+        val autoPlay: Boolean = true,
+        val showDetails: Boolean = false
+    ) : AppScreen
     data object Settings : AppScreen
     data object History : AppScreen
     data object Storage : AppScreen

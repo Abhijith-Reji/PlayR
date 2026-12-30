@@ -137,12 +137,6 @@ internal fun SearchScreen(
             }
         }
 
-        BottomNavigationBar(
-            active = BottomTab.SEARCH,
-            onLibrary = onOpenLibrary,
-            onSearch = {},
-            onSettings = onOpenSettings
-        )
     }
 }
 
