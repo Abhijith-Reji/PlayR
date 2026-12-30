@@ -101,7 +101,8 @@ import androidx.media3.ui.PlayerView
 import io.github.abhijithreji.playr.R
 import io.github.abhijithreji.playr.data.LibraryCategory
 import io.github.abhijithreji.playr.data.LibraryTitle
-import io.github.abhijithreji.playr.data.PreferenceStore
+import io.github.abhijithreji.playr.ui.viewmodel.LibraryUiState
+import io.github.abhijithreji.playr.ui.viewmodel.PlayerPlaybackRules
 import io.github.abhijithreji.playr.data.TitleMetadata
 import io.github.abhijithreji.playr.data.VideoItem
 import io.github.abhijithreji.playr.data.WatchProgress
@@ -139,9 +140,7 @@ fun PlayerScreen(
     title: LibraryTitle,
     video: VideoItem,
     allLibraryTitles: List<LibraryTitle>,
-    preferenceStore: PreferenceStore,
-    progressVersion: Int,
-    metadataVersion: Int,
+    uiState: LibraryUiState,
     initialProgress: WatchProgress,
     seekIncrementMs: Long,
     autoPlayNext: Boolean,
@@ -181,8 +180,8 @@ fun PlayerScreen(
     var volumeJob by remember { mutableStateOf<Job?>(null) }
     val speeds = listOf(0.5f, 1f, 1.5f, 2f)
 
-    val startPositionMs = remember(video.id, initialProgress.positionMs, initialProgress.durationMs) {
-        if (initialProgress.isFinished) 0L else initialProgress.positionMs.coerceAtLeast(0L)
+    val startPositionMs = remember(video.id) {
+        PlayerPlaybackRules.initialStartPositionMs(initialProgress)
     }
 
     var isPlaying by remember(video.id) { mutableStateOf(initialAutoPlay) }
@@ -256,8 +255,8 @@ fun PlayerScreen(
         }
     }
 
-    val metadata = remember(title.id, metadataVersion) { preferenceStore.getMetadata(title.id) }
-    val isFavorite = remember(title.id, progressVersion) { preferenceStore.isFavorite(title.id) }
+    val metadata = remember(title.id, uiState.metadataMap) { uiState.getMetadata(title.id) }
+    val isFavorite = remember(title.id, uiState.overridesMap) { uiState.isFavorite(title.id) }
     val videosBySeason = remember(title) {
         title.videos.groupBy { it.parsed.season ?: 0 }.toSortedMap()
     }
@@ -283,15 +282,12 @@ fun PlayerScreen(
     }
 
     val landscapeHeaderTitle = remember(title.displayTitle, metadata?.title, video) {
-        val baseTitle = metadata?.title ?: title.displayTitle
-        val se = if (video.parsed.season != null && video.parsed.episode != null) {
-            "S%02d E%02d".format(video.parsed.season, video.parsed.episode)
-        } else null
-        val epName = video.parsed.episodeTitle?.takeIf { it.isNotBlank() }
-        listOfNotNull(
-            listOfNotNull(baseTitle, se).joinToString(" "),
-            epName
-        ).joinToString(" · ")
+        PlayerPlaybackRules.formatLandscapeHeaderTitle(
+            baseTitle = metadata?.title ?: title.displayTitle,
+            season = video.parsed.season,
+            episode = video.parsed.episode,
+            episodeTitle = video.parsed.episodeTitle
+        )
     }
 
     var isInPipMode by remember {
@@ -515,11 +511,14 @@ fun PlayerScreen(
             session.release()
             val finalDuration = player.duration.takeIf { it > 0L } ?: durationMs
             val currentPos = player.currentPosition.coerceAtLeast(0L)
-            val shouldSave = !isSwitchingDecoder &&
-                errorMessage == null &&
-                finalDuration > 0L &&
-                hasPlaybackProgressed &&
-                !(initialProgress.isFinished && currentPos == 0L)
+            val shouldSave = PlayerPlaybackRules.shouldSaveProgressOnExit(
+                isSwitchingDecoder = isSwitchingDecoder,
+                hasError = errorMessage != null,
+                finalDurationMs = finalDuration,
+                hasPlaybackProgressed = hasPlaybackProgressed,
+                initialProgressWasFinished = initialProgress.isFinished,
+                currentPositionMs = currentPos
+            )
             if (shouldSave) {
                 onProgress(currentPos, finalDuration)
             }
@@ -1038,8 +1037,7 @@ fun PlayerScreen(
                         videos = currentSeasonVideos,
                         currentVideoId = video.id,
                         viewMode = episodeViewMode,
-                        preferenceStore = preferenceStore,
-                        progressVersion = progressVersion,
+                        uiState = uiState,
                         onToggleViewMode = {
                             episodeViewMode = if (episodeViewMode == EpisodeViewMode.GRID) EpisodeViewMode.LIST else EpisodeViewMode.GRID
                         },
@@ -1073,15 +1071,13 @@ fun PlayerScreen(
                         currentVideo = video,
                         metadata = metadata,
                         allLibraryTitles = allLibraryTitles,
-                        preferenceStore = preferenceStore,
+                        uiState = uiState,
                         seasons = seasons,
                         selectedSeason = selectedSeason,
                         currentSeasonVideos = currentSeasonVideos,
                         episodeViewMode = episodeViewMode,
                         isFavorite = isFavorite,
                         audioSummaryLabel = audioSummaryLabel,
-                        progressVersion = progressVersion,
-                        metadataVersion = metadataVersion,
                         onOpenMoreDetails = { activeSheet = PlayerSheetType.DETAILS },
                         onToggleFavorite = onToggleFavorite,
                         onShare = onShare,
@@ -1205,8 +1201,8 @@ fun PlayerScreen(
     }
 
     if (showRenameCategoryDialog) {
-        var label by remember(title.id, progressVersion) {
-            mutableStateOf(preferenceStore.getCategoryLabel(title.id, title.category.label))
+        var label by remember(title.id, uiState.overridesMap) {
+            mutableStateOf(uiState.getCategoryLabel(title.id, title.category.label))
         }
         AlertDialog(
             onDismissRequest = { showRenameCategoryDialog = false },

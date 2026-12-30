@@ -58,7 +58,7 @@ import androidx.compose.ui.unit.sp
 import io.github.abhijithreji.playr.data.CastMember
 import io.github.abhijithreji.playr.data.LibraryTitle
 import io.github.abhijithreji.playr.data.MediaType
-import io.github.abhijithreji.playr.data.PreferenceStore
+import io.github.abhijithreji.playr.ui.viewmodel.LibraryUiState
 import io.github.abhijithreji.playr.data.TitleMetadata
 import io.github.abhijithreji.playr.data.VideoItem
 import io.github.abhijithreji.playr.data.WatchProgress
@@ -83,8 +83,7 @@ internal fun EpisodesGridSheet(
     videos: List<VideoItem>,
     currentVideoId: String,
     viewMode: EpisodeViewMode,
-    preferenceStore: PreferenceStore,
-    progressVersion: Int,
+    uiState: LibraryUiState,
     onToggleViewMode: () -> Unit,
     onOpenSeasons: () -> Unit,
     onSelectVideo: (VideoItem) -> Unit,
@@ -176,8 +175,8 @@ internal fun EpisodesGridSheet(
                 itemsIndexed(videos, key = { _, it -> it.id }) { idx, video ->
                     val epNum = video.parsed.episode ?: (idx + 1)
                     val isCurrent = video.id == currentVideoId
-                    val isFinished = androidx.compose.runtime.remember(video.id, progressVersion) {
-                        preferenceStore.getProgress(video.id).isFinished
+                    val isFinished = androidx.compose.runtime.remember(video.id, uiState.progressMap) {
+                        uiState.getProgress(video.id).isFinished
                     }
                     Box(
                         modifier = Modifier
@@ -226,8 +225,8 @@ internal fun EpisodesGridSheet(
             ) {
                 items(videos, key = { it.id }) { video ->
                     val isCurrent = video.id == currentVideoId
-                    val progress = androidx.compose.runtime.remember(video.id, progressVersion) {
-                        preferenceStore.getProgress(video.id)
+                    val progress = androidx.compose.runtime.remember(video.id, uiState.progressMap) {
+                        uiState.getProgress(video.id)
                     }
                     CompactEpisodeListRow(
                         video = video,

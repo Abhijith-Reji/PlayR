@@ -66,7 +66,7 @@ import androidx.compose.ui.unit.dp
 import io.github.abhijithreji.playr.data.LibraryCategory
 import io.github.abhijithreji.playr.data.LibraryTitle
 import io.github.abhijithreji.playr.data.MediaType
-import io.github.abhijithreji.playr.data.PreferenceStore
+import io.github.abhijithreji.playr.ui.viewmodel.LibraryUiState
 import io.github.abhijithreji.playr.data.TitleMetadata
 import io.github.abhijithreji.playr.data.VideoItem
 import kotlin.math.roundToInt
@@ -74,9 +74,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun DetailScreen(
     title: LibraryTitle,
-    preferenceStore: PreferenceStore,
-    progressVersion: Int,
-    metadataVersion: Int,
+    uiState: LibraryUiState,
     onBack: () -> Unit,
     onRenameTitle: (String) -> Unit,
     onCategoryChange: (LibraryCategory) -> Unit,
@@ -91,7 +89,7 @@ internal fun DetailScreen(
     onMarkSeasonWatched: (Int) -> Unit,
     onPlayVideo: (VideoItem) -> Unit
 ) {
-    val videosBySeason = remember(title, progressVersion) {
+    val videosBySeason = remember(title) {
         title.videos.groupBy { it.parsed.season ?: 0 }.toSortedMap()
     }
     val seasons = remember(videosBySeason) { videosBySeason.keys.toList() }
@@ -114,13 +112,13 @@ internal fun DetailScreen(
     var hasSearched by remember(title.id) { mutableStateOf(false) }
     var currentPage by remember(title.id) { mutableIntStateOf(1) }
     var canLoadMore by remember(title.id) { mutableStateOf(false) }
-    var categoryLabel by remember(title.id, progressVersion) {
-        mutableStateOf(preferenceStore.getCategoryLabel(title.id, title.category.label))
+    var categoryLabel by remember(title.id, uiState.overridesMap) {
+        mutableStateOf(uiState.getCategoryLabel(title.id, title.category.label))
     }
 
-    val resumeVideo = title.resumeVideo(preferenceStore)
-    val resumeProgress = preferenceStore.getProgress(resumeVideo.id)
-    val metadata = remember(title.id, metadataVersion) { preferenceStore.getMetadata(title.id) }
+    val resumeVideo = title.resumeVideo(uiState)
+    val resumeProgress = uiState.getProgress(resumeVideo.id)
+    val metadata = remember(title.id, uiState.metadataMap) { uiState.getMetadata(title.id) }
     val watchedPercent = (resumeProgress.fraction * 100f).roundToInt().coerceIn(0, 100)
     val currentSeasonVideos = videosBySeason[selectedSeason].orEmpty()
 
@@ -356,7 +354,7 @@ internal fun DetailScreen(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text("Category", color = PlayrText, fontWeight = FontWeight.Black, modifier = Modifier.width(74.dp))
-                            val isOverridden = preferenceStore.getCategory(title.id) != null || preferenceStore.getCategoryLabel(title.id, "") != ""
+                            val isOverridden = uiState.getCategory(title.id) != null || uiState.getCategoryLabel(title.id, "") != ""
                             Text(if (isOverridden) categoryLabel else "$categoryLabel - auto-detected", color = PlayrMuted)
                         }
                     }
@@ -413,7 +411,7 @@ internal fun DetailScreen(
             EpisodeDetailRow(
                 title = title,
                 video = video,
-                progress = preferenceStore.getProgress(video.id),
+                progress = uiState.getProgress(video.id),
                 onPlay = { onPlayVideo(video) },
                 modifier = Modifier.padding(horizontal = 26.dp, vertical = 6.dp)
             )

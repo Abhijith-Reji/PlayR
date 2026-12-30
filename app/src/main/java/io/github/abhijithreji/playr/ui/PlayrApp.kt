@@ -1,65 +1,57 @@
 package io.github.abhijithreji.playr.ui
 
 import android.content.Intent
-import android.net.Uri
-import android.provider.DocumentsContract
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import io.github.abhijithreji.playr.data.ExternalVideoApp
-import io.github.abhijithreji.playr.data.LibraryCategory
-import io.github.abhijithreji.playr.data.LibraryFilter
-import io.github.abhijithreji.playr.data.LibrarySort
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.abhijithreji.playr.PlayrApplication
 import io.github.abhijithreji.playr.data.LibraryTitle
 import io.github.abhijithreji.playr.data.PlaybackMethod
-import io.github.abhijithreji.playr.data.PreferenceStore
-import io.github.abhijithreji.playr.data.SafMediaScanner
-import io.github.abhijithreji.playr.data.TmdbClient
 import io.github.abhijithreji.playr.data.VideoItem
+import io.github.abhijithreji.playr.data.WatchProgress
 import io.github.abhijithreji.playr.playback.ExternalPlayerSupport
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import io.github.abhijithreji.playr.ui.viewmodel.LibraryUiState
+import io.github.abhijithreji.playr.ui.viewmodel.LibraryViewModel
 
 @Composable
 fun PlayrApp() {
     val context = LocalContext.current
-    val appContext = context.applicationContext
-    val scope = rememberCoroutineScope()
-    val preferenceStore = remember { PreferenceStore(appContext) }
-    val scanner = remember { SafMediaScanner(appContext.contentResolver, preferenceStore) }
-    val tmdbClient = remember { TmdbClient() }
+    val app = context.applicationContext as PlayrApplication
+    val libraryViewModel: LibraryViewModel = viewModel(factory = app.container.libraryViewModelFactory)
+    val uiState by libraryViewModel.uiState.collectAsStateWithLifecycle()
 
-    var rootUri by remember { mutableStateOf(preferenceStore.getRootUri()) }
-    var titles by remember { mutableStateOf<List<LibraryTitle>>(emptyList()) }
-    var selectedFilter by remember { mutableStateOf(LibraryFilter.ALL) }
-    var selectedSort by remember { mutableStateOf(LibrarySort.RECENTLY_ADDED) }
-    var searchQuery by remember { mutableStateOf("") }
-    var isScanning by remember { mutableStateOf(false) }
-    var scanMessage by remember { mutableStateOf<String?>(null) }
-    var scanError by remember { mutableStateOf<String?>(null) }
     val backStack = remember { mutableStateListOf<AppScreen>(AppScreen.Library) }
     val screen = backStack.lastOrNull() ?: AppScreen.Library
     val libraryGridState = rememberLazyGridState()
     var isPush by remember { mutableStateOf(true) }
+    var miniPlayer by remember { mutableStateOf<NowPlaying?>(null) }
 
     fun navigateTo(newScreen: AppScreen) {
         if (backStack.lastOrNull() != newScreen) {
@@ -97,69 +89,14 @@ fun PlayrApp() {
         backStack.add(AppScreen.Library)
     }
 
-    var progressVersion by remember { mutableIntStateOf(0) }
-    var metadataVersion by remember { mutableIntStateOf(0) }
-    var externalApps by remember { mutableStateOf<List<ExternalVideoApp>>(emptyList()) }
-    var playbackMethod by remember { mutableStateOf(preferenceStore.getPlaybackMethod()) }
-    var selectedExternalPackage by remember { mutableStateOf(preferenceStore.getSpecificPlayerPackage()) }
-    var miniPlayer by remember { mutableStateOf<NowPlaying?>(null) }
-
-    fun visibleTitles(source: List<LibraryTitle> = titles): List<LibraryTitle> =
-        source.filterNot { preferenceStore.isHidden(it.id) }
-
-    fun sortTitles(source: List<LibraryTitle>): List<LibraryTitle> {
-        val sorted = when (selectedSort) {
-            LibrarySort.NAME -> source.sortedBy { it.displayTitle.lowercase() }
-            LibrarySort.RECENTLY_ADDED -> source.sortedByDescending { it.addedAtMs ?: 0L }
-            LibrarySort.RECENTLY_WATCHED -> source.sortedByDescending { title ->
-                title.videos.maxOfOrNull { preferenceStore.getProgress(it.id).updatedAtMs } ?: 0L
-            }
-        }
-        return sorted.sortedByDescending { preferenceStore.isFavorite(it.id) }
-    }
-
-    fun fetchMetadataFor(source: List<LibraryTitle>, force: Boolean = false) {
-        scope.launch {
-            source.forEach { title ->
-                if (!force && preferenceStore.getMetadata(title.id) != null) return@forEach
-                runCatching { tmdbClient.fetchMetadata(title) }
-                    .getOrNull()
-                    ?.let {
-                        preferenceStore.setMetadata(title.id, it)
-                        metadataVersion += 1
-                    }
-            }
-        }
-    }
-
-    fun scan(uri: Uri) {
-        scope.launch {
-            isScanning = true
-            scanError = null
-            scanMessage = "Scanning library"
-            val result = runCatching { scanner.scan(uri) }
-            result
-                .onSuccess {
-                    titles = it
-                    scanMessage = null
-                    fetchMetadataFor(visibleTitles(it))
-                }
-                .onFailure {
-                    scanError = it.message ?: "Could not scan this folder"
-                    scanMessage = null
-                }
-            isScanning = false
-        }
-    }
-
     fun playVideo(
         title: LibraryTitle,
         video: VideoItem,
-        autoPlay: Boolean = preferenceStore.getAutoPlayOnOpen(),
+        autoPlay: Boolean = uiState.autoPlayOnOpen,
         showDetails: Boolean = false
     ) {
         miniPlayer = NowPlaying(title.id, video.id)
-        when (playbackMethod) {
+        when (uiState.playbackMethod) {
             PlaybackMethod.BUILT_IN -> navigateTo(
                 AppScreen.Player(
                     titleId = title.id,
@@ -169,43 +106,28 @@ fun PlayrApp() {
                 )
             )
             PlaybackMethod.ALWAYS_ASK -> {
-                val launched = ExternalPlayerSupport.launchChooser(context, video.uri)
-                if (!launched) {
-                    scanError = "No compatible external player found"
-                    navigateTo(
-                        AppScreen.Player(
-                            titleId = title.id,
-                            videoId = video.id,
-                            autoPlay = autoPlay,
-                            showDetails = showDetails
-                        )
-                    )
+                if (!ExternalPlayerSupport.launchChooser(context, video.uri)) {
+                    libraryViewModel.setScanError("No compatible external player found")
+                    navigateTo(AppScreen.Player(title.id, video.id, autoPlay, showDetails))
                 }
             }
             PlaybackMethod.SPECIFIC_APP -> {
-                val packageName = selectedExternalPackage
-                val launched = packageName != null && ExternalPlayerSupport.launchSpecific(context, video.uri, packageName)
+                val pkg = uiState.selectedExternalPackage
+                val launched = pkg != null && ExternalPlayerSupport.launchSpecific(context, video.uri, pkg)
                 if (!launched) {
-                    scanError = "Selected external player is not available"
-                    navigateTo(
-                        AppScreen.Player(
-                            titleId = title.id,
-                            videoId = video.id,
-                            autoPlay = autoPlay,
-                            showDetails = showDetails
-                        )
-                    )
+                    libraryViewModel.setScanError("Selected external player is not available")
+                    navigateTo(AppScreen.Player(title.id, video.id, autoPlay, showDetails))
                 }
             }
         }
     }
 
     fun openTitle(title: LibraryTitle) {
-        if (playbackMethod == PlaybackMethod.BUILT_IN) {
+        if (uiState.playbackMethod == PlaybackMethod.BUILT_IN) {
             playVideo(
                 title = title,
-                video = title.resumeVideo(preferenceStore),
-                autoPlay = preferenceStore.getAutoPlayOnOpen(),
+                video = title.resumeVideo(uiState),
+                autoPlay = uiState.autoPlayOnOpen,
                 showDetails = false
             )
         } else {
@@ -213,149 +135,11 @@ fun PlayrApp() {
         }
     }
 
-    fun openTitleDetails(title: LibraryTitle, video: VideoItem = title.resumeVideo(preferenceStore)) {
-        if (playbackMethod == PlaybackMethod.BUILT_IN) {
-            navigateTo(
-                AppScreen.Player(
-                    titleId = title.id,
-                    videoId = video.id,
-                    autoPlay = false,
-                    showDetails = true
-                )
-            )
+    fun openTitleDetails(title: LibraryTitle, video: VideoItem = title.resumeVideo(uiState)) {
+        if (uiState.playbackMethod == PlaybackMethod.BUILT_IN) {
+            navigateTo(AppScreen.Player(title.id, video.id, autoPlay = false, showDetails = true))
         } else {
             navigateTo(AppScreen.Detail(title.id))
-        }
-    }
-
-    fun setTitleCategory(titleId: String, category: LibraryCategory) {
-        preferenceStore.setCategory(titleId, category)
-        titles = titles.map { if (it.id == titleId) it.copy(category = category) else it }
-    }
-
-    fun resetTitleCategory(titleId: String) {
-        preferenceStore.removeCategory(titleId)
-        titles = titles.map {
-            if (it.id == titleId) {
-                val autoCat = if (it.mediaType == io.github.abhijithreji.playr.data.MediaType.MOVIE) LibraryCategory.MOVIE else LibraryCategory.SERIES
-                it.copy(category = autoCat)
-            } else {
-                it
-            }
-        }
-    }
-
-    fun renameTitle(titleId: String, newTitle: String) {
-        val cleaned = newTitle.trim()
-        if (cleaned.isBlank()) return
-        preferenceStore.setTitleOverride(titleId, cleaned)
-        titles = titles.map { if (it.id == titleId) it.copy(displayTitle = cleaned) else it }
-        metadataVersion += 1
-    }
-
-    fun markVideosWatched(videos: List<VideoItem>) {
-        videos.forEach { video ->
-            val cachedDur = io.github.abhijithreji.playr.playback.VideoFrameCache.peekInfo(video.uri.toString())?.durationMs
-            val duration = preferenceStore.getProgress(video.id).durationMs.takeIf { it > 1_000L }
-                ?: cachedDur?.takeIf { it > 0L }
-                ?: 1L
-            preferenceStore.setProgress(video.id, duration, duration)
-        }
-        progressVersion += 1
-    }
-
-    fun markTitleWatched(title: LibraryTitle) {
-        markVideosWatched(title.videos)
-    }
-
-    fun clearTitleProgress(title: LibraryTitle) {
-        title.videos.forEach { preferenceStore.clearProgress(it.id) }
-        progressVersion += 1
-    }
-
-    fun removeTitleFromLibrary(title: LibraryTitle) {
-        preferenceStore.setHidden(title.id, true)
-        titles = titles.filterNot { it.id == title.id }
-        if (screen is AppScreen.Detail) navigateBack()
-    }
-
-    fun deleteTitleFiles(title: LibraryTitle) {
-        scope.launch {
-            isScanning = true
-            scanError = null
-            val outcome = withContext(Dispatchers.IO) {
-                val deletedVideos = mutableListOf<VideoItem>()
-                val failedNames = mutableListOf<String>()
-                title.videos.forEach { video ->
-                    val deleted = runCatching {
-                        deleteDocumentOrFile(appContext.contentResolver, video.uri)
-                    }.getOrDefault(false)
-                    if (deleted) {
-                        deletedVideos += video
-                    } else {
-                        failedNames += video.displayName
-                    }
-                }
-                deletedVideos to failedNames
-            }
-            val (deletedVideos, failedNames) = outcome
-            if (deletedVideos.isNotEmpty()) {
-                deletedVideos.forEach { video ->
-                    preferenceStore.clearProgress(video.id)
-                    if (miniPlayer?.videoId == video.id) {
-                        miniPlayer = null
-                    }
-                }
-                progressVersion += 1
-            }
-            if (failedNames.isEmpty()) {
-                scanMessage = "Deleted ${deletedVideos.size} file(s)"
-                rootUri?.let { scan(it) }
-                navigateToRoot()
-            } else {
-                scanMessage = if (deletedVideos.isNotEmpty()) "Deleted ${deletedVideos.size} file(s)" else null
-                scanError = "Could not delete ${failedNames.size} file(s): ${failedNames.joinToString()}"
-                if (deletedVideos.isNotEmpty()) {
-                    rootUri?.let { scan(it) }
-                }
-            }
-            isScanning = false
-        }
-    }
-
-    fun deleteSingleVideo(video: VideoItem) {
-        scope.launch {
-            isScanning = true
-            scanError = null
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    val deleted = deleteDocumentOrFile(appContext.contentResolver, video.uri)
-                    if (!deleted) {
-                        error("Could not delete ${video.displayName}")
-                    }
-                }
-            }
-            result
-                .onSuccess {
-                    preferenceStore.clearProgress(video.id)
-                    progressVersion += 1
-                    if (miniPlayer?.videoId == video.id) {
-                        miniPlayer = null
-                    }
-                    titles = titles.mapNotNull { title ->
-                        if (title.videos.none { it.id == video.id }) {
-                            title
-                        } else {
-                            val remainingVideos = title.videos.filterNot { it.id == video.id }
-                            if (remainingVideos.isEmpty()) null else title.copy(videos = remainingVideos)
-                        }
-                    }
-                    scanMessage = "Deleted ${video.displayName}"
-                }
-                .onFailure {
-                    scanError = it.message ?: "Could not delete ${video.displayName}"
-                }
-            isScanning = false
         }
     }
 
@@ -371,64 +155,31 @@ fun PlayrApp() {
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            runCatching {
-                appContext.contentResolver.takePersistableUriPermission(uri, flags)
-            }
-            preferenceStore.setRootUri(uri)
-            preferenceStore.clearAllHidden()
-            rootUri = uri
+            runCatching { context.applicationContext.contentResolver.takePersistableUriPermission(uri, flags) }
             navigateToRoot()
-            scan(uri)
+            libraryViewModel.setRootFolderAndScan(uri)
         }
     }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
-        if (uri != null) {
-            runCatching {
-                appContext.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
-                    it.write(preferenceStore.exportJson())
-                }
-            }.onSuccess {
-                scanMessage = "Backup exported"
-            }.onFailure {
-                scanError = it.message ?: "Could not export backup"
-            }
-        }
+        if (uri != null) libraryViewModel.exportBackup(uri)
     }
 
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) {
-            runCatching {
-                val payload = appContext.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
-                preferenceStore.importJson(payload)
-            }.onSuccess {
-                progressVersion += 1
-                rootUri?.let { scan(it) }
-                scanMessage = "Backup restored"
-            }.onFailure {
-                scanError = it.message ?: "Could not restore backup"
-            }
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        externalApps = ExternalPlayerSupport.findVideoApps(context)
-        rootUri?.let { scan(it) }
+        if (uri != null) libraryViewModel.importBackup(uri)
     }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = PlayrBg
     ) {
-        val libraryTitles = sortTitles(
-            visibleTitles()
-                .filter { it.matchesFilter(selectedFilter) }
-        )
-        val latestAddedAt = visibleTitles().mapNotNull { it.addedAtMs }.maxOrNull()
+        val visibleTitles = uiState.visibleTitles()
+        val libraryTitles = uiState.filteredAndSortedLibraryTitles()
+        val latestAddedAt = visibleTitles.mapNotNull { it.addedAtMs }.maxOrNull()
         val activeRootTab = when (screen) {
             AppScreen.Library -> BottomTab.LIBRARY
             AppScreen.Search -> BottomTab.SEARCH
@@ -440,7 +191,7 @@ fun PlayrApp() {
             lastRootTab = activeRootTab
         }
 
-        androidx.compose.foundation.layout.Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
             AnimatedContent(
                 targetState = screen,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -450,359 +201,268 @@ fun PlayrApp() {
                     val isRootTransition = fromTab >= 0 && toTab >= 0
                     if (isRootTransition) {
                         val forward = toTab > fromTab
-                        val slideOffset: (Int) -> Int = { fullWidth ->
-                            if (forward) fullWidth / 6 else -fullWidth / 6
-                        }
-                        val exitOffset: (Int) -> Int = { fullWidth ->
-                            if (forward) -fullWidth / 6 else fullWidth / 6
-                        }
-                        (androidx.compose.animation.slideInHorizontally(
-                            animationSpec = androidx.compose.animation.core.tween(
-                                durationMillis = 220,
-                                easing = androidx.compose.animation.core.FastOutSlowInEasing
-                            ),
-                            initialOffsetX = slideOffset
-                        ) + androidx.compose.animation.fadeIn(
-                            animationSpec = androidx.compose.animation.core.tween(200)
-                        )) togetherWith (androidx.compose.animation.slideOutHorizontally(
-                            animationSpec = androidx.compose.animation.core.tween(
-                                durationMillis = 220,
-                                easing = androidx.compose.animation.core.FastOutSlowInEasing
-                            ),
-                            targetOffsetX = exitOffset
-                        ) + androidx.compose.animation.fadeOut(
-                            animationSpec = androidx.compose.animation.core.tween(160)
-                        ))
+                        val slideOffset: (Int) -> Int = { if (forward) it / 6 else -it / 6 }
+                        val exitOffset: (Int) -> Int = { if (forward) -it / 6 else it / 6 }
+                        (slideInHorizontally(tween(220, easing = FastOutSlowInEasing), slideOffset) + fadeIn(tween(200))) togetherWith
+                            (slideOutHorizontally(tween(220, easing = FastOutSlowInEasing), exitOffset) + fadeOut(tween(160)))
                     } else if (isPush) {
-                        (androidx.compose.animation.slideInHorizontally(
-                            animationSpec = androidx.compose.animation.core.tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                        ) { it } + androidx.compose.animation.fadeIn(
-                            animationSpec = androidx.compose.animation.core.tween(180)
-                        )) togetherWith androidx.compose.animation.slideOutHorizontally(
-                            animationSpec = androidx.compose.animation.core.tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                        ) { -it / 4 }
+                        (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(180))) togetherWith
+                            slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) { -it / 4 }
                     } else {
-                        androidx.compose.animation.slideInHorizontally(
-                            animationSpec = androidx.compose.animation.core.tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                        ) { -it / 4 } togetherWith (androidx.compose.animation.slideOutHorizontally(
-                            animationSpec = androidx.compose.animation.core.tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                        ) { it } + androidx.compose.animation.fadeOut(
-                            animationSpec = androidx.compose.animation.core.tween(180)
-                        ))
+                        slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { -it / 4 } togetherWith
+                            (slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(180)))
                     }
                 },
                 label = "ScreenTransition"
             ) { activeScreen ->
-            when (activeScreen) {
-            AppScreen.Library -> LibraryScreen(
-                gridState = libraryGridState,
-                rootUri = rootUri,
-                titles = libraryTitles,
-                allTitles = visibleTitles(),
-                latestAddedAt = latestAddedAt,
-                selectedFilter = selectedFilter,
-                selectedSort = selectedSort,
-                preferenceStore = preferenceStore,
-                progressVersion = progressVersion,
-                metadataVersion = metadataVersion,
-                isScanning = isScanning,
-                scanMessage = scanMessage,
-                scanError = scanError,
-                miniPlayer = miniPlayer?.resolve(titles),
-                onFilterChange = { selectedFilter = it },
-                onSortChange = { selectedSort = it },
-                onChooseFolder = { folderPicker.launch(rootUri) },
-                onOpenSearch = { navigateToRootTab(AppScreen.Search) },
-                onOpenSettings = { navigateToRootTab(AppScreen.Settings) },
-                onOpenTitle = ::openTitle,
-                onPlayVideo = { t, v -> playVideo(t, v) },
-                onTitleAction = { title, action ->
-                    when (action) {
-                        TitleQuickAction.MARK_WATCHED -> markTitleWatched(title)
-                        TitleQuickAction.MARK_UNWATCHED -> clearTitleProgress(title)
-                        TitleQuickAction.REMOVE_CONTINUE -> clearTitleProgress(title)
-                        TitleQuickAction.TOGGLE_FAVORITE -> {
-                            preferenceStore.setFavorite(title.id, !preferenceStore.isFavorite(title.id))
-                            progressVersion += 1
+                when (activeScreen) {
+                    AppScreen.Library -> LibraryScreen(
+                        gridState = libraryGridState,
+                        rootUri = uiState.rootUri,
+                        titles = libraryTitles,
+                        allTitles = visibleTitles,
+                        latestAddedAt = latestAddedAt,
+                        selectedFilter = uiState.selectedFilter,
+                        selectedSort = uiState.selectedSort,
+                        uiState = uiState,
+                        isScanning = uiState.isScanning,
+                        scanMessage = uiState.scanMessage,
+                        scanError = uiState.scanError,
+                        miniPlayer = miniPlayer?.resolve(uiState.titles),
+                        onFilterChange = libraryViewModel::setFilter,
+                        onSortChange = libraryViewModel::setSort,
+                        onChooseFolder = { folderPicker.launch(uiState.rootUri) },
+                        onOpenSearch = { navigateToRootTab(AppScreen.Search) },
+                        onOpenSettings = { navigateToRootTab(AppScreen.Settings) },
+                        onOpenTitle = ::openTitle,
+                        onPlayVideo = { t, v -> playVideo(t, v) },
+                        onTitleAction = { title, action ->
+                            when (action) {
+                                TitleQuickAction.MARK_WATCHED -> libraryViewModel.markVideosWatched(title.videos)
+                                TitleQuickAction.MARK_UNWATCHED -> libraryViewModel.clearTitleProgress(title)
+                                TitleQuickAction.REMOVE_CONTINUE -> libraryViewModel.clearTitleProgress(title)
+                                TitleQuickAction.TOGGLE_FAVORITE -> libraryViewModel.toggleFavorite(title.id)
+                            }
+                        },
+                        onCategoryChange = libraryViewModel::setTitleCategory,
+                        onResetCategory = libraryViewModel::resetTitleCategory,
+                        onCloseMiniPlayer = { miniPlayer = null }
+                    )
+
+                    AppScreen.Search -> {
+                        BackHandler { navigateBack() }
+                        SearchScreen(
+                            query = uiState.searchQuery,
+                            titles = uiState.searchResults(),
+                            uiState = uiState,
+                            onQueryChange = libraryViewModel::setSearchQuery,
+                            onBack = ::navigateBack,
+                            onOpenTitle = ::openTitle,
+                            onOpenLibrary = { navigateToRootTab(AppScreen.Library) },
+                            onOpenSettings = { navigateToRootTab(AppScreen.Settings) }
+                        )
+                    }
+
+                    is AppScreen.Detail -> {
+                        BackHandler { navigateBack() }
+                        val title = uiState.titles.firstOrNull { it.id == activeScreen.titleId && !uiState.isHidden(it.id) }
+                        if (title == null) {
+                            LaunchedEffect(activeScreen.titleId) { navigateBack() }
+                        } else {
+                            DetailScreen(
+                                title = title,
+                                uiState = uiState,
+                                onBack = ::navigateBack,
+                                onRenameTitle = { libraryViewModel.renameTitle(title.id, it) },
+                                onCategoryChange = { libraryViewModel.setTitleCategory(title.id, it) },
+                                onResetCategory = { libraryViewModel.resetTitleCategory(title.id) },
+                                onRenameCategory = { libraryViewModel.setCategoryLabel(title.id, it) },
+                                onRemoveFromLibrary = {
+                                    libraryViewModel.hideTitle(title) {
+                                        if (miniPlayer?.titleId == title.id) miniPlayer = null
+                                        navigateBack()
+                                    }
+                                },
+                                onDeleteFiles = {
+                                    libraryViewModel.deleteTitleFiles(title) {
+                                        if (miniPlayer?.titleId == title.id) miniPlayer = null
+                                        navigateBack()
+                                    }
+                                },
+                                onRefetchMetadata = { libraryViewModel.fetchMetadataFor(listOf(title), force = true) },
+                                onSearchMetadata = libraryViewModel::searchTmdb,
+                                onApplyMetadata = { libraryViewModel.applyMetadata(title.id, it) },
+                                onShare = { shareVideo(title.resumeVideo(uiState)) },
+                                onMarkSeasonWatched = { season ->
+                                    libraryViewModel.markVideosWatched(title.videos.filter { (it.parsed.season ?: 0) == season })
+                                },
+                                onPlayVideo = { playVideo(title, it) }
+                            )
                         }
                     }
-                },
-                onCategoryChange = ::setTitleCategory,
-                onResetCategory = ::resetTitleCategory,
-                onCloseMiniPlayer = { miniPlayer = null }
-            )
 
-            AppScreen.Search -> {
-                BackHandler { navigateBack() }
-                SearchScreen(
-                query = searchQuery,
-                titles = sortTitles(
-                    visibleTitles()
-                        .filter { it.displayTitle.contains(searchQuery, ignoreCase = true) }
-                ),
-                preferenceStore = preferenceStore,
-                progressVersion = progressVersion,
-                metadataVersion = metadataVersion,
-                onQueryChange = { searchQuery = it },
-                onBack = { navigateBack() },
-                onOpenTitle = ::openTitle,
-                onOpenLibrary = { navigateToRootTab(AppScreen.Library) },
-                onOpenSettings = { navigateToRootTab(AppScreen.Settings) }
-            )
-            }
-
-            is AppScreen.Detail -> {
-                BackHandler { navigateBack() }
-                val title = titles.firstOrNull { it.id == activeScreen.titleId && !preferenceStore.isHidden(it.id) }
-                if (title == null) {
-                    LaunchedEffect(activeScreen.titleId) {
-                        navigateBack()
-                    }
-                } else {
-                    DetailScreen(
-                        title = title,
-                        preferenceStore = preferenceStore,
-                        progressVersion = progressVersion,
-                        metadataVersion = metadataVersion,
-                        onBack = { navigateBack() },
-                        onRenameTitle = { renameTitle(title.id, it) },
-                        onCategoryChange = { setTitleCategory(title.id, it) },
-                        onResetCategory = { resetTitleCategory(title.id) },
-                        onRenameCategory = { label ->
-                            preferenceStore.setCategoryLabel(title.id, label)
-                            progressVersion += 1
-                        },
-                        onRemoveFromLibrary = { removeTitleFromLibrary(title) },
-                        onDeleteFiles = { deleteTitleFiles(title) },
-                        onRefetchMetadata = {
-                            fetchMetadataFor(listOf(title), force = true)
-                            scanMessage = "Refreshing metadata"
-                        },
-                        onSearchMetadata = { keyword, page, callback ->
-                            scope.launch {
-                                val result = runCatching { tmdbClient.searchMulti(keyword, page) }
-                                callback(result)
+                    is AppScreen.Player -> {
+                        val title = uiState.titles.firstOrNull { it.id == activeScreen.titleId }
+                        val video = title?.videos?.firstOrNull { it.id == activeScreen.videoId }
+                        if (title == null || video == null) {
+                            LaunchedEffect(activeScreen.titleId, activeScreen.videoId) { navigateBack() }
+                        } else {
+                            BackHandler {
+                                miniPlayer = NowPlaying(title.id, video.id)
+                                navigateBack()
                             }
-                        },
-                        onApplyMetadata = { selected ->
-                            scope.launch {
-                                val enriched = runCatching { tmdbClient.enrichWithDetails(selected) }.getOrDefault(selected)
-                                preferenceStore.setMetadata(title.id, enriched)
-                                metadataVersion += 1
-                            }
-                        },
-                        onShare = { shareVideo(title.resumeVideo(preferenceStore)) },
-                        onMarkSeasonWatched = { season ->
-                            markVideosWatched(title.videos.filter { (it.parsed.season ?: 0) == season })
-                        },
-                        onPlayVideo = { playVideo(title, it) }
-                    )
-                }
-            }
-
-            is AppScreen.Player -> {
-                val title = titles.firstOrNull { it.id == activeScreen.titleId }
-                val video = title?.videos?.firstOrNull { it.id == activeScreen.videoId }
-                if (title == null || video == null) {
-                    LaunchedEffect(activeScreen.titleId, activeScreen.videoId) {
-                        navigateBack()
-                    }
-                } else {
-                    BackHandler {
-                        miniPlayer = NowPlaying(title.id, video.id)
-                        navigateBack()
-                    }
-                    PlayerScreen(
-                        title = title,
-                        video = video,
-                        allLibraryTitles = visibleTitles(),
-                        preferenceStore = preferenceStore,
-                        progressVersion = progressVersion,
-                        metadataVersion = metadataVersion,
-                        initialProgress = preferenceStore.getProgress(video.id),
-                        seekIncrementMs = preferenceStore.getSeekIncrementMs(),
-                        autoPlayNext = preferenceStore.getAutoPlayNext(),
-                        keepScreenAwake = preferenceStore.getKeepScreenAwake(),
-                        pictureInPictureEnabled = preferenceStore.getPictureInPictureEnabled(),
-                        sleepTimerMinutes = preferenceStore.getSleepTimerMinutes(),
-                        initialAutoPlay = activeScreen.autoPlay,
-                        initialShowDetails = activeScreen.showDetails,
-                        onBack = {
-                            miniPlayer = NowPlaying(title.id, video.id)
-                            navigateBack()
-                        },
-                        onProgress = { positionMs, durationMs ->
-                            preferenceStore.setProgress(video.id, positionMs, durationMs)
-                            progressVersion += 1
-                        },
-                        onSelectVideo = { nextVideo ->
-                            playVideo(title, nextVideo, autoPlay = true, showDetails = false)
-                        },
-                        onSelectRelatedTitle = { related ->
-                            playVideo(
-                                title = related,
-                                video = related.resumeVideo(preferenceStore),
-                                autoPlay = preferenceStore.getAutoPlayOnOpen(),
-                                showDetails = false
+                            val launchProgress = remember(video.id) { uiState.getProgress(video.id) }
+                            PlayerScreen(
+                                title = title,
+                                video = video,
+                                allLibraryTitles = visibleTitles,
+                                uiState = uiState,
+                                initialProgress = launchProgress,
+                                seekIncrementMs = uiState.seekIncrementMs,
+                                autoPlayNext = uiState.autoPlayNext,
+                                keepScreenAwake = uiState.keepScreenAwake,
+                                pictureInPictureEnabled = uiState.pictureInPictureEnabled,
+                                sleepTimerMinutes = uiState.sleepTimerMinutes,
+                                initialAutoPlay = activeScreen.autoPlay,
+                                initialShowDetails = activeScreen.showDetails,
+                                onBack = {
+                                    miniPlayer = NowPlaying(title.id, video.id)
+                                    navigateBack()
+                                },
+                                onProgress = { positionMs, durationMs ->
+                                    libraryViewModel.saveProgress(video.id, positionMs, durationMs)
+                                },
+                                onSelectVideo = { playVideo(title, it, autoPlay = true, showDetails = false) },
+                                onSelectRelatedTitle = { related ->
+                                    playVideo(
+                                        title = related,
+                                        video = related.resumeVideo(uiState),
+                                        autoPlay = uiState.autoPlayOnOpen,
+                                        showDetails = false
+                                    )
+                                },
+                                onPlayNext = title.nextEpisodeAfter(video)?.let { next ->
+                                    { playVideo(title, next, autoPlay = true, showDetails = false) }
+                                },
+                                onPlayPrevious = title.previousEpisodeBefore(video)?.let { previous ->
+                                    { playVideo(title, previous, autoPlay = true, showDetails = false) }
+                                },
+                                onToggleFavorite = { libraryViewModel.toggleFavorite(title.id) },
+                                onShare = { shareVideo(video) },
+                                onOpenExternal = {
+                                    if (!ExternalPlayerSupport.launchChooser(context, video.uri)) {
+                                        libraryViewModel.setScanError("No compatible external player found")
+                                    }
+                                },
+                                onRenameTitle = { libraryViewModel.renameTitle(title.id, it) },
+                                onRenameCategoryLabel = { libraryViewModel.setCategoryLabel(title.id, it) },
+                                onCategoryChange = { libraryViewModel.setTitleCategory(title.id, it) },
+                                onResetCategory = { libraryViewModel.resetTitleCategory(title.id) },
+                                onRefetchMetadata = { libraryViewModel.fetchMetadataFor(listOf(title), force = true) },
+                                onSearchMetadata = libraryViewModel::searchTmdb,
+                                onApplyMetadata = { libraryViewModel.applyMetadata(title.id, it) },
+                                onMarkSeasonWatched = { season ->
+                                    libraryViewModel.markVideosWatched(title.videos.filter { (it.parsed.season ?: 0) == season })
+                                },
+                                onRemoveFromLibrary = {
+                                    libraryViewModel.hideTitle(title) {
+                                        if (miniPlayer?.titleId == title.id) miniPlayer = null
+                                        navigateBack()
+                                    }
+                                },
+                                onDeleteFiles = {
+                                    libraryViewModel.deleteTitleFiles(title) {
+                                        if (miniPlayer?.titleId == title.id) miniPlayer = null
+                                        navigateBack()
+                                    }
+                                },
+                                onAutoPlayNextChange = libraryViewModel::setAutoPlayNext,
+                                onKeepScreenAwakeChange = libraryViewModel::setKeepScreenAwake,
+                                onSleepTimerChange = libraryViewModel::setSleepTimerMinutes
                             )
-                        },
-                        onPlayNext = title.nextEpisodeAfter(video)?.let { next ->
-                            { playVideo(title, next, autoPlay = true, showDetails = false) }
-                        },
-                        onPlayPrevious = title.previousEpisodeBefore(video)?.let { previous ->
-                            { playVideo(title, previous, autoPlay = true, showDetails = false) }
-                        },
-                        onToggleFavorite = {
-                            preferenceStore.setFavorite(title.id, !preferenceStore.isFavorite(title.id))
-                            progressVersion += 1
-                        },
-                        onShare = { shareVideo(video) },
-                        onOpenExternal = {
-                            if (!ExternalPlayerSupport.launchChooser(context, video.uri)) {
-                                scanError = "No compatible external player found"
+                        }
+                    }
+
+                    AppScreen.Settings -> {
+                        BackHandler { navigateBack() }
+                        SettingsScreen(
+                            rootUri = uiState.rootUri,
+                            titles = visibleTitles,
+                            uiState = uiState,
+                            seekIncrementMs = uiState.seekIncrementMs,
+                            autoPlayOnOpen = uiState.autoPlayOnOpen,
+                            autoPlayNext = uiState.autoPlayNext,
+                            keepScreenAwake = uiState.keepScreenAwake,
+                            pictureInPictureEnabled = uiState.pictureInPictureEnabled,
+                            sleepTimerMinutes = uiState.sleepTimerMinutes,
+                            playbackMethod = uiState.playbackMethod,
+                            externalApps = uiState.externalApps,
+                            selectedExternalPackage = uiState.selectedExternalPackage,
+                            onBack = ::navigateBack,
+                            onOpenLibrary = { navigateToRootTab(AppScreen.Library) },
+                            onOpenSearch = { navigateToRootTab(AppScreen.Search) },
+                            onChooseFolder = { folderPicker.launch(uiState.rootUri) },
+                            onRescan = libraryViewModel::rescan,
+                            onRestoreRemoved = libraryViewModel::restoreRemovedTitles,
+                            onClearFolder = {
+                                libraryViewModel.clearRootFolder()
+                                navigateToRoot()
+                            },
+                            onSeekIncrementChange = libraryViewModel::setSeekIncrementMs,
+                            onAutoPlayOnOpenChange = libraryViewModel::setAutoPlayOnOpen,
+                            onAutoPlayNextChange = libraryViewModel::setAutoPlayNext,
+                            onKeepScreenAwakeChange = libraryViewModel::setKeepScreenAwake,
+                            onPictureInPictureChange = libraryViewModel::setPictureInPictureEnabled,
+                            onSleepTimerChange = libraryViewModel::setSleepTimerMinutes,
+                            onPlaybackMethodChange = libraryViewModel::setPlaybackMethod,
+                            onExternalAppSelected = libraryViewModel::selectExternalApp,
+                            onExportBackup = { exportLauncher.launch("playr-backup.json") },
+                            onImportBackup = { importLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
+                            onOpenHistory = { navigateTo(AppScreen.History) },
+                            onOpenStorage = {
+                                libraryViewModel.clearScanError()
+                                navigateTo(AppScreen.Storage)
+                            },
+                            onPlayVideo = { t, v -> playVideo(t, v) }
+                        )
+                    }
+
+                    AppScreen.Storage -> {
+                        BackHandler { navigateBack() }
+                        StorageOverviewScreen(
+                            titles = visibleTitles,
+                            errorMessage = uiState.scanError,
+                            onBack = {
+                                libraryViewModel.clearScanError()
+                                navigateBack()
+                            },
+                            onDeleteVideo = { video ->
+                                libraryViewModel.deleteSingleVideo(video) {
+                                    if (miniPlayer?.videoId == video.id) miniPlayer = null
+                                }
                             }
-                        },
-                        onRenameTitle = { renameTitle(title.id, it) },
-                        onRenameCategoryLabel = { label ->
-                            preferenceStore.setCategoryLabel(title.id, label)
-                            progressVersion += 1
-                        },
-                        onCategoryChange = { setTitleCategory(title.id, it) },
-                        onResetCategory = { resetTitleCategory(title.id) },
-                        onRefetchMetadata = {
-                            fetchMetadataFor(listOf(title), force = true)
-                            scanMessage = "Refreshing metadata"
-                        },
-                        onSearchMetadata = { keyword, page, callback ->
-                            scope.launch {
-                                val result = runCatching { tmdbClient.searchMulti(keyword, page) }
-                                callback(result)
-                            }
-                        },
-                        onApplyMetadata = { selected ->
-                            scope.launch {
-                                val enriched = runCatching { tmdbClient.enrichWithDetails(selected) }.getOrDefault(selected)
-                                preferenceStore.setMetadata(title.id, enriched)
-                                metadataVersion += 1
-                            }
-                        },
-                        onMarkSeasonWatched = { season ->
-                            markVideosWatched(title.videos.filter { (it.parsed.season ?: 0) == season })
-                        },
-                        onRemoveFromLibrary = { removeTitleFromLibrary(title) },
-                        onDeleteFiles = { deleteTitleFiles(title) },
-                        onAutoPlayNextChange = { preferenceStore.setAutoPlayNext(it) },
-                        onKeepScreenAwakeChange = { preferenceStore.setKeepScreenAwake(it) },
-                        onSleepTimerChange = { preferenceStore.setSleepTimerMinutes(it) }
-                    )
+                        )
+                    }
+
+                    AppScreen.History -> {
+                        BackHandler { navigateBack() }
+                        HistoryScreen(
+                            titles = visibleTitles,
+                            uiState = uiState,
+                            onBack = ::navigateBack,
+                            onPlayVideo = { t, v -> playVideo(t, v) },
+                            onOpenDetail = { t, v -> openTitleDetails(t, v) },
+                            onClearAllHistory = libraryViewModel::clearAllHistory,
+                            onRemoveFromHistory = { video -> libraryViewModel.clearVideoProgress(video.id) }
+                        )
+                    }
                 }
             }
 
-            AppScreen.Settings -> {
-                BackHandler { navigateBack() }
-                SettingsScreen(
-                rootUri = rootUri,
-                titles = visibleTitles(),
-                preferenceStore = preferenceStore,
-                progressVersion = progressVersion,
-                seekIncrementMs = preferenceStore.getSeekIncrementMs(),
-                autoPlayOnOpen = preferenceStore.getAutoPlayOnOpen(),
-                autoPlayNext = preferenceStore.getAutoPlayNext(),
-                keepScreenAwake = preferenceStore.getKeepScreenAwake(),
-                pictureInPictureEnabled = preferenceStore.getPictureInPictureEnabled(),
-                sleepTimerMinutes = preferenceStore.getSleepTimerMinutes(),
-                playbackMethod = playbackMethod,
-                externalApps = externalApps,
-                selectedExternalPackage = selectedExternalPackage,
-                onBack = { navigateBack() },
-                onOpenLibrary = { navigateToRootTab(AppScreen.Library) },
-                onOpenSearch = { navigateToRootTab(AppScreen.Search) },
-                onChooseFolder = { folderPicker.launch(rootUri) },
-                onRescan = { rootUri?.let { scan(it) } },
-                onRestoreRemoved = {
-                    preferenceStore.clearAllHidden()
-                    rootUri?.let { scan(it) }
-                },
-                onClearFolder = {
-                    preferenceStore.setRootUri(null)
-                    rootUri = null
-                    titles = emptyList()
-                    navigateToRoot()
-                },
-                onSeekIncrementChange = { preferenceStore.setSeekIncrementMs(it) },
-                onAutoPlayOnOpenChange = { preferenceStore.setAutoPlayOnOpen(it) },
-                onAutoPlayNextChange = { preferenceStore.setAutoPlayNext(it) },
-                onKeepScreenAwakeChange = { preferenceStore.setKeepScreenAwake(it) },
-                onPictureInPictureChange = { preferenceStore.setPictureInPictureEnabled(it) },
-                onSleepTimerChange = { preferenceStore.setSleepTimerMinutes(it) },
-                onPlaybackMethodChange = {
-                    playbackMethod = it
-                    preferenceStore.setPlaybackMethod(it)
-                },
-                onExternalAppSelected = {
-                    selectedExternalPackage = it.packageName
-                    preferenceStore.setSpecificPlayerPackage(it.packageName)
-                    playbackMethod = PlaybackMethod.SPECIFIC_APP
-                    preferenceStore.setPlaybackMethod(PlaybackMethod.SPECIFIC_APP)
-                },
-                onExportBackup = { exportLauncher.launch("playr-backup.json") },
-                onImportBackup = { importLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
-                onOpenHistory = { navigateTo(AppScreen.History) },
-                onOpenStorage = {
-                    scanError = null
-                    navigateTo(AppScreen.Storage)
-                },
-                onPlayVideo = ::playVideo
-            )
-            }
-
-            AppScreen.Storage -> {
-                BackHandler { navigateBack() }
-                StorageOverviewScreen(
-                    titles = visibleTitles(),
-                    errorMessage = scanError,
-                    onBack = {
-                        scanError = null
-                        navigateBack()
-                    },
-                    onDeleteVideo = ::deleteSingleVideo
-                )
-            }
-
-            AppScreen.History -> {
-                BackHandler { navigateBack() }
-                HistoryScreen(
-                    titles = visibleTitles(),
-                    preferenceStore = preferenceStore,
-                    progressVersion = progressVersion,
-                    onBack = { navigateBack() },
-                    onPlayVideo = { t, v -> playVideo(t, v) },
-                    onOpenDetail = { t, v -> openTitleDetails(t, v) },
-                    onClearAllHistory = {
-                        preferenceStore.clearAllProgress()
-                        progressVersion += 1
-                    },
-                    onRemoveFromHistory = { video ->
-                        preferenceStore.clearProgress(video.id)
-                        progressVersion += 1
-                    }
-                )
-            }
-            }
-            }
-
-            androidx.compose.animation.AnimatedVisibility(
+            AnimatedVisibility(
                 visible = activeRootTab != null,
-                enter = androidx.compose.animation.slideInVertically(
-                    animationSpec = androidx.compose.animation.core.tween(220)
-                ) { it } + androidx.compose.animation.fadeIn(
-                    animationSpec = androidx.compose.animation.core.tween(180)
-                ),
-                exit = androidx.compose.animation.slideOutVertically(
-                    animationSpec = androidx.compose.animation.core.tween(180)
-                ) { it } + androidx.compose.animation.fadeOut(
-                    animationSpec = androidx.compose.animation.core.tween(140)
-                )
+                enter = slideInVertically(tween(220)) { it } + fadeIn(tween(180)),
+                exit = slideOutVertically(tween(180)) { it } + fadeOut(tween(140))
             ) {
                 BottomNavigationBar(
                     active = lastRootTab,
@@ -822,33 +482,15 @@ private fun rootTabIndex(screen: AppScreen?): Int = when (screen) {
     else -> -1
 }
 
-private fun deleteDocumentOrFile(contentResolver: android.content.ContentResolver, uri: Uri): Boolean =
-    if (uri.scheme == "file") {
-        val file = java.io.File(uri.path.orEmpty())
-        file.exists() && file.delete()
-    } else {
-        DocumentsContract.deleteDocument(contentResolver, uri)
-    }
-
-private fun LibraryTitle.matchesFilter(filter: LibraryFilter): Boolean =
-    when (filter) {
-        LibraryFilter.ALL -> true
-        LibraryFilter.MOVIES -> category == LibraryCategory.MOVIE
-        LibraryFilter.SERIES -> category == LibraryCategory.SERIES
-        LibraryFilter.KDRAMA -> category == LibraryCategory.KDRAMA
-        LibraryFilter.ANIME -> category == LibraryCategory.ANIME
-        LibraryFilter.OTHER -> category == LibraryCategory.OTHER
-    }
-
-internal fun LibraryTitle.bestProgress(preferenceStore: PreferenceStore) =
+internal fun LibraryTitle.bestProgress(uiState: LibraryUiState): WatchProgress =
     videos
-        .map { preferenceStore.getProgress(it.id) }
+        .map { uiState.getProgress(it.id) }
         .filter { it.updatedAtMs > 0L }
         .maxByOrNull { it.updatedAtMs }
-        ?: io.github.abhijithreji.playr.data.WatchProgress()
+        ?: WatchProgress()
 
-internal fun LibraryTitle.resumeVideo(preferenceStore: PreferenceStore): VideoItem =
-    videos.maxByOrNull { preferenceStore.getProgress(it.id).updatedAtMs } ?: videos.first()
+internal fun LibraryTitle.resumeVideo(uiState: LibraryUiState): VideoItem =
+    videos.maxByOrNull { uiState.getProgress(it.id).updatedAtMs } ?: videos.first()
 
 internal fun LibraryTitle.nextEpisodeAfter(video: VideoItem): VideoItem? {
     val index = videos.indexOfFirst { it.id == video.id }

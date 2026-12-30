@@ -67,7 +67,7 @@ import io.github.abhijithreji.playr.data.LibraryFilter
 import io.github.abhijithreji.playr.data.LibrarySort
 import io.github.abhijithreji.playr.data.LibraryTitle
 import io.github.abhijithreji.playr.data.MediaType
-import io.github.abhijithreji.playr.data.PreferenceStore
+import io.github.abhijithreji.playr.ui.viewmodel.LibraryUiState
 import io.github.abhijithreji.playr.data.VideoItem
 
 internal enum class TitleQuickAction {
@@ -86,9 +86,7 @@ internal fun LibraryScreen(
     latestAddedAt: Long?,
     selectedFilter: LibraryFilter,
     selectedSort: LibrarySort,
-    preferenceStore: PreferenceStore,
-    progressVersion: Int,
-    metadataVersion: Int,
+    uiState: LibraryUiState,
     isScanning: Boolean,
     scanMessage: String?,
     scanError: String?,
@@ -155,9 +153,7 @@ internal fun LibraryScreen(
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     ContinueWatchingStrip(
                         titles = allTitles,
-                        preferenceStore = preferenceStore,
-                        progressVersion = progressVersion,
-                        metadataVersion = metadataVersion,
+                        uiState = uiState,
                         onPlayVideo = onPlayVideo
                     )
                 }
@@ -180,12 +176,12 @@ internal fun LibraryScreen(
                 items(titles, key = { it.id }) { title ->
                     LibraryTitleCard(
                         title = title,
-                        progress = title.bestProgress(preferenceStore),
-                        metadata = preferenceStore.getMetadata(title.id),
-                        isFavorite = preferenceStore.isFavorite(title.id),
+                        progress = title.bestProgress(uiState),
+                        metadata = uiState.getMetadata(title.id),
+                        isFavorite = uiState.isFavorite(title.id),
                         recentlyAdded = latestAddedAt != null && title.addedAtMs == latestAddedAt,
                         onClick = { onOpenTitle(title) },
-                        onPlay = { onPlayVideo(title, title.resumeVideo(preferenceStore)) },
+                        onPlay = { onPlayVideo(title, title.resumeVideo(uiState)) },
                         onAction = { onTitleAction(title, it) },
                         onCategoryChange = { onCategoryChange(title.id, it) },
                         onResetCategory = { onResetCategory(title.id) }
@@ -328,15 +324,13 @@ private fun SortButton(
 @Composable
 private fun ContinueWatchingStrip(
     titles: List<LibraryTitle>,
-    preferenceStore: PreferenceStore,
-    progressVersion: Int,
-    metadataVersion: Int,
+    uiState: LibraryUiState,
     onPlayVideo: (LibraryTitle, VideoItem) -> Unit
 ) {
-    val items = remember(titles, progressVersion, metadataVersion) {
+    val items = remember(titles, uiState.progressMap, uiState.metadataMap) {
         titles.flatMap { title ->
             title.videos.mapNotNull { video ->
-                val progress = preferenceStore.getProgress(video.id)
+                val progress = uiState.getProgress(video.id)
                 if (progress.isInProgress) ContinueWatchingItem(title, video, progress) else null
             }
         }.sortedByDescending { it.progress.updatedAtMs }.take(8)
@@ -364,7 +358,7 @@ private fun ContinueWatchingStrip(
                         PosterArt(
                             title = item.title,
                             progress = item.progress,
-                            metadata = preferenceStore.getMetadata(item.title.id),
+                            metadata = uiState.getMetadata(item.title.id),
                             modifier = Modifier.fillMaxSize(),
                             showMeta = false,
                             showProgressBar = false

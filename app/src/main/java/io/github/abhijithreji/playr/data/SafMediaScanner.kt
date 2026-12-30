@@ -7,10 +7,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class SafMediaScanner(
-    private val contentResolver: ContentResolver,
-    private val preferenceStore: PreferenceStore
+    private val contentResolver: ContentResolver
 ) {
-    suspend fun scan(rootTreeUri: Uri): List<LibraryTitle> = withContext(Dispatchers.IO) {
+    suspend fun scan(
+        rootTreeUri: Uri,
+        titleOverride: (String) -> String? = { null },
+        categoryOverride: (String) -> LibraryCategory? = { null }
+    ): List<LibraryTitle> = withContext(Dispatchers.IO) {
         val rootDocumentId = DocumentsContract.getTreeDocumentId(rootTreeUri)
         val rootChildren = listChildren(rootTreeUri, rootDocumentId)
         val titles = mutableListOf<LibraryTitle>()
@@ -20,7 +23,7 @@ class SafMediaScanner(
             .forEach { folder ->
                 val videos = collectVideos(rootTreeUri, folder.documentId)
                 if (videos.isNotEmpty()) {
-                    titles += buildTitle(folder.displayName, folder.uri, videos, folder.lastModifiedMs)
+                    titles += buildTitle(folder.displayName, folder.uri, videos, folder.lastModifiedMs, titleOverride, categoryOverride)
                 }
             }
 
@@ -30,11 +33,12 @@ class SafMediaScanner(
                 val parsed = FilenameParser.parse(video.displayName.substringBeforeLast('.', video.displayName), video.displayName)
                 val item = video.toVideoItem(parsed)
                 val autoCategory = LibraryCategory.MOVIE
+                val titleId = video.uri.toString()
                 titles += LibraryTitle(
-                    id = video.uri.toString(),
-                    displayTitle = preferenceStore.getTitleOverride(video.uri.toString()) ?: parsed.title,
+                    id = titleId,
+                    displayTitle = titleOverride(titleId) ?: parsed.title,
                     mediaType = MediaType.MOVIE,
-                    category = preferenceStore.getCategory(video.uri.toString()) ?: autoCategory,
+                    category = categoryOverride(titleId) ?: autoCategory,
                     videos = listOf(item),
                     addedAtMs = video.lastModifiedMs,
                     sourceUri = video.uri
@@ -59,7 +63,9 @@ class SafMediaScanner(
         folderName: String,
         folderUri: Uri,
         videoDocuments: List<ScannedDocument>,
-        folderLastModifiedMs: Long?
+        folderLastModifiedMs: Long?,
+        titleOverride: (String) -> String?,
+        categoryOverride: (String) -> LibraryCategory?
     ): LibraryTitle {
         val cleanedFolderName = FilenameParser.cleanTitle(folderName)
         val videos = videoDocuments
@@ -75,9 +81,9 @@ class SafMediaScanner(
 
         return LibraryTitle(
             id = titleId,
-            displayTitle = preferenceStore.getTitleOverride(titleId) ?: cleanedFolderName,
+            displayTitle = titleOverride(titleId) ?: cleanedFolderName,
             mediaType = mediaType,
-            category = preferenceStore.getCategory(titleId) ?: autoCategory,
+            category = categoryOverride(titleId) ?: autoCategory,
             videos = videos,
             addedAtMs = videos.mapNotNull { it.lastModifiedMs }.maxOrNull() ?: folderLastModifiedMs,
             sourceUri = folderUri

@@ -55,7 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.abhijithreji.playr.data.LibraryTitle
 import io.github.abhijithreji.playr.data.MediaType
-import io.github.abhijithreji.playr.data.PreferenceStore
+import io.github.abhijithreji.playr.ui.viewmodel.LibraryUiState
 import io.github.abhijithreji.playr.data.VideoItem
 import io.github.abhijithreji.playr.data.WatchProgress
 import io.github.abhijithreji.playr.playback.VideoFrameCache
@@ -74,8 +74,7 @@ internal data class ResolvedHistoryItem(
 @Composable
 internal fun HistoryScreen(
     titles: List<LibraryTitle>,
-    preferenceStore: PreferenceStore,
-    progressVersion: Int,
+    uiState: LibraryUiState,
     onBack: () -> Unit,
     onPlayVideo: (LibraryTitle, VideoItem) -> Unit,
     onOpenDetail: (LibraryTitle, VideoItem) -> Unit,
@@ -84,8 +83,8 @@ internal fun HistoryScreen(
 ) {
     var showClearDialog by remember { mutableStateOf(false) }
 
-    val historyItems = remember(titles, progressVersion) {
-        val progressMap = preferenceStore.getAllProgress()
+    val historyItems = remember(titles, uiState.progressMap) {
+        val progressMap = uiState.progressMap
         val list = mutableListOf<ResolvedHistoryItem>()
         for (title in titles) {
             for (video in title.videos) {

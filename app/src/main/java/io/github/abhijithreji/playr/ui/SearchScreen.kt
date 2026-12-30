@@ -35,15 +35,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.abhijithreji.playr.data.LibraryTitle
-import io.github.abhijithreji.playr.data.PreferenceStore
+import io.github.abhijithreji.playr.ui.viewmodel.LibraryUiState
 
 @Composable
 internal fun SearchScreen(
     query: String,
     titles: List<LibraryTitle>,
-    preferenceStore: PreferenceStore,
-    progressVersion: Int,
-    metadataVersion: Int,
+    uiState: LibraryUiState,
     onQueryChange: (String) -> Unit,
     onBack: () -> Unit,
     onOpenTitle: (LibraryTitle) -> Unit,
@@ -128,9 +126,7 @@ internal fun SearchScreen(
                 items(titles, key = { it.id }) { title ->
                     SearchResultRow(
                         title = title,
-                        progressVersion = progressVersion,
-                        metadataVersion = metadataVersion,
-                        preferenceStore = preferenceStore,
+                        uiState = uiState,
                         onClick = { onOpenTitle(title) }
                     )
                 }
@@ -143,9 +139,7 @@ internal fun SearchScreen(
 @Composable
 private fun SearchResultRow(
     title: LibraryTitle,
-    progressVersion: Int,
-    metadataVersion: Int,
-    preferenceStore: PreferenceStore,
+    uiState: LibraryUiState,
     onClick: () -> Unit
 ) {
     Row(
@@ -159,8 +153,8 @@ private fun SearchResultRow(
     ) {
         PosterArt(
             title = title,
-            progress = title.bestProgress(preferenceStore),
-            metadata = preferenceStore.getMetadata(title.id),
+            progress = title.bestProgress(uiState),
+            metadata = uiState.getMetadata(title.id),
             modifier = Modifier
                 .width(58.dp)
                 .aspectRatio(0.68f),
@@ -184,6 +178,5 @@ private fun SearchResultRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Box(modifier = Modifier.size(((progressVersion + metadataVersion) % 1).dp))
     }
 }

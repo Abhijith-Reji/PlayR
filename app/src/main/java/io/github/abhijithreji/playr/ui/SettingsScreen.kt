@@ -73,15 +73,14 @@ import io.github.abhijithreji.playr.data.ExternalVideoApp
 import io.github.abhijithreji.playr.data.LibraryTitle
 import io.github.abhijithreji.playr.data.MediaType
 import io.github.abhijithreji.playr.data.PlaybackMethod
-import io.github.abhijithreji.playr.data.PreferenceStore
+import io.github.abhijithreji.playr.ui.viewmodel.LibraryUiState
 import io.github.abhijithreji.playr.data.VideoItem
 
 @Composable
 internal fun SettingsScreen(
     rootUri: Uri?,
     titles: List<LibraryTitle>,
-    preferenceStore: PreferenceStore,
-    progressVersion: Int,
+    uiState: LibraryUiState,
     seekIncrementMs: Long,
     autoPlayOnOpen: Boolean,
     autoPlayNext: Boolean,
@@ -132,8 +131,8 @@ internal fun SettingsScreen(
             .take(3)
     }
 
-    val historyPreviewItems = remember(titles, progressVersion) {
-        val progressMap = preferenceStore.getAllProgress()
+    val historyPreviewItems = remember(titles, uiState.progressMap) {
+        val progressMap = uiState.progressMap
         val list = mutableListOf<ResolvedHistoryItem>()
         for (title in titles) {
             for (video in title.videos) {
@@ -203,7 +202,7 @@ internal fun SettingsScreen(
                             historyPreviewItems.forEach { item ->
                                 SettingsHistoryPreviewCard(
                                     item = item,
-                                    preferenceStore = preferenceStore,
+                                    uiState = uiState,
                                     onClick = { onPlayVideo(item.title, item.video) }
                                 )
                             }
@@ -577,11 +576,11 @@ private fun <T> ChoiceDialog(
 @Composable
 private fun SettingsHistoryPreviewCard(
     item: ResolvedHistoryItem,
-    preferenceStore: PreferenceStore,
+    uiState: LibraryUiState,
     onClick: () -> Unit
 ) {
     val (title, video, progress) = item
-    val metadata = remember(title.id) { preferenceStore.getMetadata(title.id) }
+    val metadata = remember(title.id, uiState.metadataMap) { uiState.getMetadata(title.id) }
     val imageUrl = metadata?.backdropUrl ?: metadata?.posterUrl
     val watchedPercent = if (progress.durationMs > 0) {
         (progress.positionMs.toFloat() / progress.durationMs.toFloat()).coerceIn(0f, 1f)

@@ -175,9 +175,171 @@ class PreferenceStore(context: Context) {
         }.apply()
     }
 
+    fun isRoomMigrated(): Boolean =
+        prefs.getBoolean(KEY_ROOM_MIGRATED_V1, false)
+
+    fun setRoomMigrated(migrated: Boolean) {
+        prefs.edit().putBoolean(KEY_ROOM_MIGRATED_V1, migrated).apply()
+    }
+
+    data class BackupSnapshot(
+        val progress: Map<String, WatchProgress>,
+        val metadata: Map<String, TitleMetadata>,
+        val overrides: Map<String, io.github.abhijithreji.playr.data.db.TitleOverrideEntity>
+    )
+
+    fun readLegacySnapshot(): BackupSnapshot {
+        val progress = getAllProgress()
+        val metadata = mutableMapOf<String, TitleMetadata>()
+        val overrides = mutableMapOf<String, io.github.abhijithreji.playr.data.db.TitleOverrideEntity>()
+
+        fun updateOverride(
+            titleId: String,
+            transform: (io.github.abhijithreji.playr.data.db.TitleOverrideEntity) -> io.github.abhijithreji.playr.data.db.TitleOverrideEntity
+        ) {
+            val current = overrides[titleId] ?: io.github.abhijithreji.playr.data.db.TitleOverrideEntity(titleId = titleId)
+            overrides[titleId] = transform(current)
+        }
+
+        prefs.all.forEach { (key, value) ->
+            when {
+                key.startsWith(KEY_METADATA_PREFIX) -> {
+                    val id = key.removePrefix(KEY_METADATA_PREFIX)
+                    getMetadata(id)?.let { metadata[id] = it }
+                }
+                key.startsWith(KEY_TITLE_OVERRIDE_PREFIX) && value is String && value.isNotBlank() -> {
+                    updateOverride(key.removePrefix(KEY_TITLE_OVERRIDE_PREFIX)) { it.copy(customTitle = value) }
+                }
+                key.startsWith(KEY_CATEGORY_PREFIX) && value is String -> {
+                    updateOverride(key.removePrefix(KEY_CATEGORY_PREFIX)) { it.copy(categoryName = value) }
+                }
+                key.startsWith(KEY_CATEGORY_LABEL_PREFIX) && value is String && value.isNotBlank() -> {
+                    updateOverride(key.removePrefix(KEY_CATEGORY_LABEL_PREFIX)) { it.copy(categoryLabel = value) }
+                }
+                key.startsWith(KEY_FAVORITE_PREFIX) && value is Boolean && value -> {
+                    updateOverride(key.removePrefix(KEY_FAVORITE_PREFIX)) { it.copy(isFavorite = true) }
+                }
+                key.startsWith(KEY_HIDDEN_PREFIX) && value is Boolean && value -> {
+                    updateOverride(key.removePrefix(KEY_HIDDEN_PREFIX)) { it.copy(isHidden = true) }
+                }
+            }
+        }
+        return BackupSnapshot(progress = progress, metadata = metadata, overrides = overrides)
+    }
+
+    fun exportBackupJson(snapshot: BackupSnapshot): String {
+        val root = JSONObject()
+        val progress = JSONObject()
+        val categories = JSONObject()
+        val categoryLabels = JSONObject()
+        val titleOverrides = JSONObject()
+        val metadata = JSONObject()
+        val favorites = JSONObject()
+        val hidden = JSONObject()
+
+        snapshot.progress.forEach { (id, prog) ->
+            progress.put(id, listOf(prog.positionMs, prog.durationMs, prog.updatedAtMs).joinToString("|"))
+        }
+        snapshot.metadata.forEach { (id, meta) ->
+            metadata.put(id, encodeMetadataJson(meta).toString())
+        }
+        snapshot.overrides.forEach { (id, entity) ->
+            entity.categoryName?.takeIf(String::isNotBlank)?.let { categories.put(id, it) }
+            entity.categoryLabel?.takeIf(String::isNotBlank)?.let { categoryLabels.put(id, it) }
+            entity.customTitle?.takeIf(String::isNotBlank)?.let { titleOverrides.put(id, it) }
+            if (entity.isFavorite) favorites.put(id, true)
+            if (entity.isHidden) hidden.put(id, true)
+        }
+
+        root.put("version", 1)
+        root.put("progress", progress)
+        root.put("categories", categories)
+        root.put("categoryLabels", categoryLabels)
+        root.put("titleOverrides", titleOverrides)
+        root.put("metadata", metadata)
+        root.put("favorites", favorites)
+        root.put("hidden", hidden)
+        return root.toString(2)
+    }
+
+    fun parseBackupJson(payload: String): BackupSnapshot {
+        val root = JSONObject(payload)
+        val progress = mutableMapOf<String, WatchProgress>()
+        val metadata = mutableMapOf<String, TitleMetadata>()
+        val overrides = mutableMapOf<String, io.github.abhijithreji.playr.data.db.TitleOverrideEntity>()
+
+        fun updateOverride(
+            titleId: String,
+            transform: (io.github.abhijithreji.playr.data.db.TitleOverrideEntity) -> io.github.abhijithreji.playr.data.db.TitleOverrideEntity
+        ) {
+            val current = overrides[titleId] ?: io.github.abhijithreji.playr.data.db.TitleOverrideEntity(titleId = titleId)
+            overrides[titleId] = transform(current)
+        }
+
+        root.optJSONObject("progress")?.let { obj ->
+            obj.keys().forEach { id ->
+                val parts = obj.optString(id).split('|')
+                val prog = WatchProgress(
+                    positionMs = parts.getOrNull(0)?.toLongOrNull() ?: 0L,
+                    durationMs = parts.getOrNull(1)?.toLongOrNull() ?: 0L,
+                    updatedAtMs = parts.getOrNull(2)?.toLongOrNull() ?: 0L
+                )
+                if (prog.updatedAtMs > 0L || prog.positionMs > 0L) {
+                    progress[id] = prog
+                }
+            }
+        }
+        root.optJSONObject("metadata")?.let { obj ->
+            obj.keys().forEach { id ->
+                decodeMetadataJson(obj.optString(id))?.let { metadata[id] = it }
+            }
+        }
+        root.optJSONObject("categories")?.let { obj ->
+            obj.keys().forEach { id ->
+                obj.optString(id).takeIf(String::isNotBlank)?.let { cat ->
+                    updateOverride(id) { it.copy(categoryName = cat) }
+                }
+            }
+        }
+        root.optJSONObject("categoryLabels")?.let { obj ->
+            obj.keys().forEach { id ->
+                obj.optString(id).takeIf(String::isNotBlank)?.let { lbl ->
+                    updateOverride(id) { it.copy(categoryLabel = lbl) }
+                }
+            }
+        }
+        root.optJSONObject("titleOverrides")?.let { obj ->
+            obj.keys().forEach { id ->
+                obj.optString(id).takeIf(String::isNotBlank)?.let { name ->
+                    updateOverride(id) { it.copy(customTitle = name) }
+                }
+            }
+        }
+        root.optJSONObject("favorites")?.let { obj ->
+            obj.keys().forEach { id ->
+                if (obj.optBoolean(id, false)) {
+                    updateOverride(id) { it.copy(isFavorite = true) }
+                }
+            }
+        }
+        root.optJSONObject("hidden")?.let { obj ->
+            obj.keys().forEach { id ->
+                if (obj.optBoolean(id, false)) {
+                    updateOverride(id) { it.copy(isHidden = true) }
+                }
+            }
+        }
+
+        return BackupSnapshot(progress = progress, metadata = metadata, overrides = overrides)
+    }
+
     fun getMetadata(titleId: String): TitleMetadata? {
         val payload = prefs.getString(metadataKey(titleId), null) ?: return null
-        return runCatching {
+        return decodeMetadataJson(payload)
+    }
+
+    private fun decodeMetadataJson(payload: String): TitleMetadata? =
+        runCatching {
             val obj = JSONObject(payload)
             val castList = obj.optJSONArray("cast")?.let { array ->
                 (0 until array.length()).mapNotNull { i ->
@@ -213,9 +375,12 @@ class PreferenceStore(context: Context) {
                 cast = castList
             )
         }.getOrNull()
-    }
 
     fun setMetadata(titleId: String, metadata: TitleMetadata) {
+        prefs.edit().putString(metadataKey(titleId), encodeMetadataJson(metadata).toString()).apply()
+    }
+
+    private fun encodeMetadataJson(metadata: TitleMetadata): JSONObject {
         val castArray = JSONArray().apply {
             metadata.cast.forEach { member ->
                 put(
@@ -226,7 +391,7 @@ class PreferenceStore(context: Context) {
                 )
             }
         }
-        val obj = JSONObject()
+        return JSONObject()
             .put("title", metadata.title)
             .put("overview", metadata.overview)
             .put("year", metadata.year.orEmpty())
@@ -245,64 +410,6 @@ class PreferenceStore(context: Context) {
             .put("status", metadata.status.orEmpty())
             .put("originalLanguage", metadata.originalLanguage.orEmpty())
             .put("cast", castArray)
-        prefs.edit().putString(metadataKey(titleId), obj.toString()).apply()
-    }
-
-    fun exportJson(): String {
-        val root = JSONObject()
-        val progress = JSONObject()
-        val categories = JSONObject()
-        val categoryLabels = JSONObject()
-        val titleOverrides = JSONObject()
-        val metadata = JSONObject()
-        val favorites = JSONObject()
-        val hidden = JSONObject()
-
-        prefs.all.forEach { (key, value) ->
-            when {
-                key.startsWith(KEY_PROGRESS_PREFIX) -> progress.put(key.removePrefix(KEY_PROGRESS_PREFIX), value)
-                key.startsWith(KEY_CATEGORY_PREFIX) -> categories.put(key.removePrefix(KEY_CATEGORY_PREFIX), value)
-                key.startsWith(KEY_CATEGORY_LABEL_PREFIX) -> categoryLabels.put(key.removePrefix(KEY_CATEGORY_LABEL_PREFIX), value)
-                key.startsWith(KEY_TITLE_OVERRIDE_PREFIX) -> titleOverrides.put(key.removePrefix(KEY_TITLE_OVERRIDE_PREFIX), value)
-                key.startsWith(KEY_METADATA_PREFIX) -> metadata.put(key.removePrefix(KEY_METADATA_PREFIX), value)
-                key.startsWith(KEY_FAVORITE_PREFIX) -> favorites.put(key.removePrefix(KEY_FAVORITE_PREFIX), value)
-                key.startsWith(KEY_HIDDEN_PREFIX) -> hidden.put(key.removePrefix(KEY_HIDDEN_PREFIX), value)
-            }
-        }
-
-        root.put("version", 1)
-        root.put("progress", progress)
-        root.put("categories", categories)
-        root.put("categoryLabels", categoryLabels)
-        root.put("titleOverrides", titleOverrides)
-        root.put("metadata", metadata)
-        root.put("favorites", favorites)
-        root.put("hidden", hidden)
-        return root.toString(2)
-    }
-
-    fun importJson(payload: String) {
-        val root = JSONObject(payload)
-        val editor = prefs.edit()
-
-        fun importObject(name: String, prefix: String) {
-            val obj = root.optJSONObject(name) ?: return
-            obj.keys().forEach { id ->
-                when (val value = obj.get(id)) {
-                    is Boolean -> editor.putBoolean("$prefix$id", value)
-                    else -> editor.putString("$prefix$id", value.toString())
-                }
-            }
-        }
-
-        importObject("progress", KEY_PROGRESS_PREFIX)
-        importObject("categories", KEY_CATEGORY_PREFIX)
-        importObject("categoryLabels", KEY_CATEGORY_LABEL_PREFIX)
-        importObject("titleOverrides", KEY_TITLE_OVERRIDE_PREFIX)
-        importObject("metadata", KEY_METADATA_PREFIX)
-        importObject("favorites", KEY_FAVORITE_PREFIX)
-        importObject("hidden", KEY_HIDDEN_PREFIX)
-        editor.apply()
     }
 
     private fun categoryKey(titleId: String): String = "$KEY_CATEGORY_PREFIX$titleId"
@@ -336,6 +443,7 @@ class PreferenceStore(context: Context) {
         const val KEY_SLEEP_TIMER_MINUTES = "sleep_timer_minutes"
         const val KEY_PLAYBACK_METHOD = "playback_method"
         const val KEY_SPECIFIC_PLAYER_PACKAGE = "specific_player_package"
+        const val KEY_ROOM_MIGRATED_V1 = "room_migrated_v1"
         const val DEFAULT_SEEK_INCREMENT_MS = 10_000L
     }
 }

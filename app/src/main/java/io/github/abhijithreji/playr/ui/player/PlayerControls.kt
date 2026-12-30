@@ -87,7 +87,7 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.common.util.UnstableApi
 import io.github.abhijithreji.playr.data.LibraryTitle
 import io.github.abhijithreji.playr.data.MediaType
-import io.github.abhijithreji.playr.data.PreferenceStore
+import io.github.abhijithreji.playr.ui.viewmodel.LibraryUiState
 import io.github.abhijithreji.playr.data.TitleMetadata
 import io.github.abhijithreji.playr.data.VideoItem
 import io.github.abhijithreji.playr.playback.VideoThumbnailRetriever
@@ -590,15 +590,13 @@ internal fun PlayerHeroContent(
     currentVideo: VideoItem,
     metadata: TitleMetadata?,
     allLibraryTitles: List<LibraryTitle>,
-    preferenceStore: PreferenceStore,
+    uiState: LibraryUiState,
     seasons: List<Int>,
     selectedSeason: Int,
     currentSeasonVideos: List<VideoItem>,
     episodeViewMode: EpisodeViewMode,
     isFavorite: Boolean,
     audioSummaryLabel: String,
-    progressVersion: Int,
-    metadataVersion: Int,
     onOpenMoreDetails: () -> Unit,
     onToggleFavorite: () -> Unit,
     onShare: () -> Unit,
@@ -804,8 +802,8 @@ internal fun PlayerHeroContent(
                             itemsIndexed(currentSeasonVideos, key = { _, v -> v.id }) { idx, ep ->
                                 val epNum = ep.parsed.episode ?: (idx + 1)
                                 val isCurrent = ep.id == currentVideo.id
-                                val isFinished = remember(ep.id, progressVersion) {
-                                    preferenceStore.getProgress(ep.id).isFinished
+                                val isFinished = remember(ep.id, uiState.progressMap) {
+                                    uiState.getProgress(ep.id).isFinished
                                 }
                                 Box(
                                     modifier = Modifier
@@ -863,7 +861,7 @@ internal fun PlayerHeroContent(
 
             if (episodeViewMode == EpisodeViewMode.LIST) {
                 items(currentSeasonVideos, key = { "ep_list_${it.id}" }) { ep ->
-                    val progress = remember(ep.id, progressVersion) { preferenceStore.getProgress(ep.id) }
+                    val progress = remember(ep.id, uiState.progressMap) { uiState.getProgress(ep.id) }
                     CompactEpisodeListRow(
                         video = ep,
                         progress = progress,
@@ -944,7 +942,7 @@ internal fun PlayerHeroContent(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     rowItems.forEach { item ->
-                        val itemMeta = remember(item.id, metadataVersion) { preferenceStore.getMetadata(item.id) }
+                        val itemMeta = remember(item.id, uiState.metadataMap) { uiState.getMetadata(item.id) }
                         Column(
                             modifier = Modifier
                                 .weight(1f)
